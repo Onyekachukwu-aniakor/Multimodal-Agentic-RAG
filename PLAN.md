@@ -1,0 +1,333 @@
+# Multimodal Agentic RAG — Project Plan
+
+**Stack:** Node 22 + TypeScript + Express on Vercel · MongoDB Atlas + Mongoose + Atlas Vector Search · LangGraph.js · Claude (generation) · Gemini Embedding 2 (multimodal embeddings) · Inngest (jobs) · Vercel Blob (files) · JWT auth · Vite + React + TypeScript + Tailwind CSS v4 · Axios
+
+> Library APIs, Vercel limits and Gemini limits were written from general knowledge. Verify them against current docs at the start of each phase.
+
+---
+
+## 1. Supported content
+
+| Input | Unit | Embedded as | What Claude sees when it answers |
+|---|---|---|---|
+| Text / Markdown / DOCX | Text chunks (~800–1,000 tokens, ~15% overlap) | Text | Text |
+| PDF | One chunk per page (+ text chunks for text-heavy pages) | Page (PDF/image) + extracted text | Page image + extracted text |
+| Images (PNG/JPG/WebP) | One chunk per image | Image | Image + generated caption |
+| Audio (MP3/WAV/M4A) | Time segments (30–60 s) | Audio segment | Transcript with timestamps |
+| Video (MP4/MOV) | Time segments (30–60 s) | Video segment | Transcript + 1–3 keyframe images |
+| **Query:** text or image | — | Same model, same vector space | — |
+
+- Every chunk also stores a **text version** (the text itself, a caption or a transcript), used for grading, full-text search, citations and Claude's context.
+- Claude can't take audio or video as input, so it gets transcripts and keyframes instead.
+- `gemini-embedding-2`: max 8,192 input tokens; output 128–3072 dims (Matryoshka). **This project uses 1536.** Check the current per-request limits for video and audio length, and set the segment size to fit them.
+
+## 2. Vercel constraints that shape the design
+
+| Constraint | Consequence |
+|---|---|
+| No always-on processes | Inngest calls functions over HTTP |
+| Function time limits (depend on your plan) | Ingestion split into small Inngest steps |
+| ~4.5 MB request body limit | Browser uploads go straight to **Vercel Blob** (client uploads) |
+| Bundle size limits, no `ffmpeg` | Audio and video splitting runs on the **media worker** container |
+| Many short-lived instances | Cached Mongoose connection; rate limiting uses a shared store |
+| Streaming supported | SSE chat streaming from Express |
+
+## 3. The agentic flow
+
+```
+user message (text and/or image)
+   → agent (Claude Sonnet 5.5 with tools):
+        search_knowledge(query, modalities?, documentIds?)
+        search_by_image(imageRef)
+        or answer directly
+   → retrieve: embed query → $vectorSearch (filter: userId, modality?)
+   → grade (Claude Haiku 5.5: text version + thumbnail for visual chunks)
+        not relevant → rewrite query / change modality filter → retrieve again (max N loops)
+        relevant     → build mixed context:
+                         text → text
+                         images / PDF pages / keyframes → image blocks
+                         audio / video → transcript + timestamps
+   → generate answer with citations (doc, page, image, mm:ss)
+   → check the answer: grounded and actually answers the question?
+        no → regenerate or say "I don't know"
+   → stream answer + source cards
+```
+
+## 4. Tech stack
+
+### Backend (Node 22 + TypeScript + Express on Vercel)
+| Layer | Choice |
+|---|---|
+| API | Express, exported as a Vercel function |
+| Validation | Zod (shared package) |
+| Orchestration | `@langchain/langgraph` + `@langchain/core` |
+| Answer LLM | `@langchain/anthropic`: Claude Sonnet 5.5 |
+| Helper LLM | Claude Haiku 5.5: grading, captions |
+| Transcription | A Gemini Flash-class model via `@google/genai` |
+| Embeddings | `gemini-embedding-2`, 1536 dims |
+| Database | MongoDB Atlas + Mongoose |
+| Vector search | Atlas Vector Search; filter fields `userId`, `modality`, `documentId` |
+| Full-text search | Atlas Search on `Chunk.text` |
+| Memory | `@langchain/langgraph-checkpoint-mongodb` |
+| File storage | Vercel Blob (originals + derived media) |
+| Background jobs | Inngest |
+| Parsing | `pdf-parse` / `unpdf`, `mammoth`, `@langchain/textsplitters` |
+| PDF page images | `unpdf` / `pdfjs-dist` |
+| Image processing | `sharp` |
+| Auth | `jose` (JWT), `@node-rs/argon2` |
+| Security | `helmet`, `express-rate-limit` (shared store), `cookie-parser` |
+| Observability | LangSmith + `pino` |
+| Testing | Vitest + Supertest, plus an eval script |
+
+### Media worker (Docker container on Railway, Fly.io or Cloud Run)
+| Layer | Choice |
+|---|---|
+| Runtime | Node 22 + Express + `inngest/express` `serve()` |
+| Media | `ffmpeg` via `fluent-ffmpeg` or child processes |
+| Jobs | `media/segment.requested`: split, keyframes, thumbnails → Blob |
+| Code sharing | `packages/shared`, `packages/core` |
+
+### Frontend (Vite + React + TypeScript + Tailwind CSS v4 + Axios)
+| Layer | Choice |
+|---|---|
+| Build | Vite, static deploy on Vercel |
+| Styling | Tailwind v4 via `@tailwindcss/vite`; CSS-first config (`@import "tailwindcss";` + `@theme`), no `tailwind.config.js` |
+| Components | shadcn/ui |
+| Routing | React Router |
+| HTTP client | Axios for all REST calls (see section 5) |
+| Chat streaming | `fetch` + ReadableStream, for `POST /chat/stream` only |
+| Server state | TanStack Query with Axios-based query and mutation functions |
+| Uploads | `@vercel/blob/client` `upload()` (token from an Axios call), `onUploadProgress` |
+| Multimodal input | Paste/attach image in the chat box; optional voice note |
+| Media display | Image lightbox, PDF page preview, `<audio>`/`<video>` that jump to timestamps |
+| Forms | React Hook Form + Zod |
+| Testing | Vitest + React Testing Library + MSW |
+
+## 5. HTTP client decision (frontend)
+
+- **Axios for every REST call:** auth, documents, threads, feedback, upload tokens, non-streaming chat.
+- **`fetch` only for `POST /chat/stream`**, reading the same in-memory access token through a shared token store, so auth behaves the same everywhere.
+- **Newer Axios versions include a `fetch` adapter that may support streaming.** If testing confirms it works, you can move streaming to Axios too.
+
+```
+lib/http/
+├── tokenStore.ts     # in-memory access token: get/set/clear + subscribe
+├── axios.ts          # axios.create({ baseURL: '/api/v1', withCredentials: true, timeout })
+│                     #   request interceptor  → add Authorization: Bearer <token>
+│                     #   response interceptor → on 401: one shared /auth/refresh call,
+│                     #      queue the other failed requests, retry once;
+│                     #      if the refresh fails → clear token, redirect to /login
+├── errors.ts         # turn AxiosError into { code, message, fieldErrors }
+└── stream.ts         # fetch-based SSE reader for /chat/stream (uses tokenStore,
+                      #   refreshes and retries once on 401)
+lib/api/
+├── auth.ts           # register, login, refresh, logout, me
+├── documents.ts      # list, get, create, delete, uploadToken
+├── threads.ts        # list, get, delete
+├── chat.ts           # send (non-streaming)
+└── feedback.ts       # submit
+```
+
+Rules:
+- Every API function parses responses with the **shared Zod schemas**, so the frontend and backend contracts can't drift apart.
+- **Only one refresh request runs at a time.** Ten requests failing with 401 together must trigger one `/auth/refresh`, not ten. Otherwise refresh-token rotation sees the extra calls as token reuse and logs the user out.
+- Use an `AbortController` for cancellable requests (search-as-you-type, leaving a page).
+
+## 6. Ingestion pipeline (Inngest)
+
+`document/ingest.requested` `{ documentId, userId }` sends each file down a path based on `kind`:
+
+- **Text / DOCX:** `parse` → `chunk` → `embed-batch-N` → `finalize`
+- **PDF:** `split-pages` → `render-page-images` → `extract-text` → `embed-pages-batch-N` → `caption-pages` (optional) → `finalize`
+- **Image:** `normalize` (`sharp`) → `caption` (Haiku) → `embed` → `finalize`
+- **Audio / video:** `media/segment.requested` (media worker) → `transcribe-segments` (Gemini) → `embed-segments-batch-N` → `finalize`
+
+Shared settings:
+- **Retries:** 3 per step. An `onFailure` handler sets `status: 'failed'` and saves the error.
+- **Concurrency:**
+  - 2 jobs per user (`key: event.data.userId`).
+  - A global limit on embedding and transcription steps (Gemini rate limits).
+- **Progress:** `Document.progress` updates after each step.
+- **`document/delete.requested`:** removes chunks and all blobs.
+- **Per-user limits:** maximum file size, maximum media minutes, monthly embedding budget.
+- Served at `/api/inngest` with `serve()` from `inngest/express`; registered on deploy by the Vercel integration. Local development: `npx inngest-cli dev`.
+
+## 7. Data model (Mongoose)
+
+```
+User          { _id, email (unique), passwordHash, name, role, createdAt }
+RefreshToken  { _id, userId, tokenHash, family, expiresAt (TTL), revokedAt, replacedBy, createdAt }
+
+Document      { _id, userId, filename, mimeType,
+                kind: 'text'|'pdf'|'image'|'audio'|'video',
+                blobUrl, sizeBytes, durationSec?, pageCount?,
+                status: 'uploaded'|'processing'|'ready'|'failed',
+                progress: { stage, done, total }, chunkCount, error, createdAt }
+
+Chunk         { _id, userId, documentId,
+                modality: 'text'|'image'|'pdf_page'|'audio'|'video',
+                text, mediaUrl?, thumbnailUrl?, keyframeUrls?: [String],
+                page?, startSec?, endSec?, metadata,
+                embedding: [Number] /* 1536 */, createdAt }
+
+Feedback      { _id, userId, threadId, messageId, rating, comment, createdAt }
+```
+
+Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas search indexes):
+- **Vector Search** on `embedding`: 1536 dims, cosine, with filter fields `userId`, `modality` and `documentId`.
+- **Atlas Search** (full-text) on `text`.
+- **Regular indexes:** `{ userId, documentId }` and `{ userId, createdAt }`.
+
+**Every `$vectorSearch` must filter on `userId`**, or users can retrieve each other's files.
+
+## 8. Media access and privacy
+
+- Media is served only through authenticated endpoints (`/documents/:id/file`, `/media/:chunkId`), which check ownership. Raw blob URLs never reach the browser.
+- `<img>`, `<video>` and `<audio>` tags can't send an `Authorization` header:
+  - Images and thumbnails: fetch with Axios (`responseType: 'blob'`) and use `URL.createObjectURL`.
+  - Audio and video: the API returns a **short-lived signed URL** (a 5-minute media token) that the player streams from.
+- When sending images to Claude, the server sends them as base64.
+
+## 9. Auth (JWT)
+
+- **Access token:** 15 minutes, signed with `jose`, kept in memory (`tokenStore`). Axios attaches it through an interceptor; `stream.ts` reads it for `fetch`.
+- **Refresh token:**
+  - 30 days, in an httpOnly, Secure, SameSite=Strict cookie (`withCredentials: true` on Axios).
+  - Its hash is stored in MongoDB and rotated on every refresh; reuse of an old one revokes the token family.
+- **On app load**, `AuthContext` calls `/auth/refresh` to restore the session.
+- **Passwords:** argon2.
+- **Same origin:** `/api/*` is rewritten to the API project, so there's no CORS. The refresh and logout endpoints check the `Origin` header.
+- **`requireAuth`** on every `/api/v1/*` route except register, login, refresh and health. `/api/inngest` is verified with `INNGEST_SIGNING_KEY`.
+- **Rate limits:** strict on login and register, per user on chat and uploads.
+
+## 10. REST API (Express)
+
+| Method | Endpoint | Client | Purpose |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | Axios | Create account; returns access token + refresh cookie |
+| `POST` | `/api/v1/auth/login` | Axios | Same |
+| `POST` | `/api/v1/auth/refresh` | Axios | Rotate refresh token; returns new access token |
+| `POST` | `/api/v1/auth/logout` | Axios | Revoke the refresh token, clear the cookie |
+| `GET` | `/api/v1/auth/me` | Axios | Current user |
+| `POST` | `/api/v1/uploads/token` | Axios | Blob client upload token (checks type and size) |
+| `POST` | `/api/v1/documents` | Axios | Register an uploaded blob and start ingestion |
+| `GET` | `/api/v1/documents` | Axios | List (filter by `kind`, `status`) |
+| `GET` | `/api/v1/documents/:id` | Axios | Details + progress |
+| `GET` | `/api/v1/documents/:id/file` | Axios (blob) | Authenticated original file |
+| `DELETE` | `/api/v1/documents/:id` | Axios | Start deletion |
+| `GET` | `/api/v1/media/:chunkId` | Axios (blob) | Authenticated derived media |
+| `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players |
+| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId? }` → `{ answer, sources[], threadId }` |
+| `POST` | `/api/v1/chat/stream` | **fetch** | SSE: tokens, steps, `sources`, `done` |
+| `GET` | `/api/v1/threads` | Axios | List threads |
+| `GET` | `/api/v1/threads/:id` | Axios | Thread history |
+| `DELETE` | `/api/v1/threads/:id` | Axios | Delete a thread |
+| `POST` | `/api/v1/feedback` | Axios | Thumbs up/down |
+| `POST` | `/api/inngest` | Inngest | Job endpoint (API app + media worker) |
+| `GET` | `/api/v1/health` | Axios | Liveness + MongoDB |
+
+Error format (all endpoints):
+```
+{ error: { code: 'VALIDATION_ERROR'|'UNAUTHORIZED'|'NOT_FOUND'|..., message, fieldErrors? } }
+```
+Source object:
+```
+{ chunkId, documentId, filename, modality, text, page?, startSec?, endSec?,
+  thumbnailUrl?, mediaUrl?, score }
+```
+SSE events: `step` `{ name }`, `token` `{ text }`, `sources` `{ sources[] }`, `done` `{ threadId, messageId }`, `error` `{ code, message }`.
+
+## 11. Project structure (pnpm monorepo)
+
+> The workspace root is the `server/` folder of this repository (the tree below starts there); `PLAN.md` and `CLAUDE.md` sit one level up.
+
+```
+multimodal-agentic-rag/
+├── apps/
+│   ├── api/                          # Vercel project #1 (Express)
+│   │   ├── src/
+│   │   │   ├── app.ts                # Express, helmet, cookie-parser, routes, error handler
+│   │   │   ├── index.ts              # Vercel entry
+│   │   │   ├── config.ts
+│   │   │   ├── auth/                 # tokens.ts, passwords.ts, middleware.ts
+│   │   │   ├── routes/v1/            # auth, uploads, documents, media, chat, threads, feedback
+│   │   │   ├── graph/                # state, tools, nodes, edges, prompts, builder
+│   │   │   ├── jobs/                 # client, ingest, ingestMedia, deleteDocument, index
+│   │   │   └── services/             # chatService, documentService, mediaService
+│   │   ├── scripts/create-indexes.ts
+│   │   ├── tests/                    # unit + evals/
+│   │   └── vercel.json
+│   ├── media-worker/                 # Docker container
+│   │   ├── src/server.ts, functions/segment.ts
+│   │   └── Dockerfile                # node:22 + ffmpeg
+│   └── web/                          # Vercel project #2 (Vite + React)
+│       ├── src/
+│       │   ├── index.css             # @import "tailwindcss"; @theme { ... }
+│       │   ├── lib/
+│       │   │   ├── http/             # tokenStore, axios, errors, stream
+│       │   │   └── api/              # auth, documents, threads, chat, feedback
+│       │   ├── auth/                 # AuthContext, ProtectedRoute
+│       │   ├── pages/                # Login, Register, Chat, Library, DocumentDetail
+│       │   ├── components/
+│       │   │   ├── chat/             # ChatWindow, MessageBubble, Composer, StepIndicator
+│       │   │   ├── sources/          # SourceCard, ImageSource, PdfPageSource, MediaSource
+│       │   │   └── library/          # UploadZone, DocumentList, ProgressBadge
+│       │   ├── hooks/                # useChatStream, useDocuments, useUpload, useAuth, useMediaUrl
+│       │   └── main.tsx
+│       ├── vite.config.ts            # react() + tailwindcss(), dev proxy /api → localhost API
+│       └── vercel.json               # rewrite /api/* → api project
+├── packages/
+│   ├── shared/                       # Zod schemas + types (API contracts, Source, SSE events, errors)
+│   └── core/                         # Mongoose models, db connect, Gemini clients
+├── pnpm-workspace.yaml
+├── .env.example
+├── PLAN.md
+└── CLAUDE.md
+```
+
+## 12. Environment variables
+
+```
+# API / worker
+ANTHROPIC_API_KEY, GOOGLE_API_KEY, MONGODB_URI, BLOB_READ_WRITE_TOKEN
+INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY
+JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, MEDIA_URL_SECRET
+ACCESS_TOKEN_TTL=15m, REFRESH_TOKEN_TTL=30d
+EMBEDDING_DIMENSIONS=1536, MAX_UPLOAD_MB, MAX_MEDIA_MINUTES
+LANGSMITH_API_KEY (optional)
+
+# Web (Vite)
+VITE_API_BASE_URL=/api/v1
+```
+
+## 13. Phases
+
+1. **Phase 0, setup:**
+   - Monorepo with `shared` and `core` packages, an Atlas cluster, both Vercel projects linked.
+   - Inngest + its Vercel integration, and the Inngest Dev Server locally.
+   - `CLAUDE.md`, plus test calls to Claude and Gemini (text + image).
+2. **Phase 1, auth:**
+   - Backend: models, routes, `requireAuth`.
+   - Frontend: `tokenStore`, the Axios instance with interceptors and a single shared refresh, `AuthContext`, Login and Register pages.
+3. **Phase 2, text + PDF ingestion:** Blob upload → Inngest → chunks; create the indexes; test `$vectorSearch` with the `userId` filter.
+4. **Phase 3, basic RAG:** retrieve → generate with citations; `POST /chat` called through Axios.
+5. **Phase 4, agentic behaviour:** tools, grading, query rewriting, answer check.
+6. **Phase 5, memory and streaming:**
+   - MongoDB checkpointer, SSE endpoint, the `fetch` reader in `stream.ts`. Test on a Vercel preview.
+   - Optionally try the Axios `fetch` adapter for streaming. Switch only if it passes the same tests.
+7. **Phase 6, frontend:** chat, library, upload progress, text and PDF source cards (Axios + TanStack Query).
+8. **Phase 7, images:** ingestion, `search_by_image`, image blocks in Claude's context, image source cards (blob URLs from Axios).
+9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
+10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.
+11. **Phase 10, hardening:** `helmet`, rate limits, cost limits, testing refresh-token reuse detection, error handling, production deploy.
+
+**MVP line:** after Phase 7 (text + PDF + images).
+
+## 14. Models
+
+- **Building in Claude Code:** Opus 5.5 with plan mode for each phase and for hard debugging (the Axios refresh queue, SSE streaming, multimodal context building). Sonnet 5.5 for routine routes, components and tests if you want it faster or cheaper.
+- **Inside the app:**
+  - **Claude Sonnet 5.5:** agent and multimodal answers.
+  - **Claude Haiku 5.5:** grading and captions.
+  - **A Gemini Flash-class model:** audio and video transcription.
+  - **`gemini-embedding-2` (1536 dims):** all embeddings.

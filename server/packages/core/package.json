@@ -1,0 +1,24 @@
+{
+  "name": "@mrag/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "@mrag/shared": "workspace:*",
+    "mongoose": "^9.13.6",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,97 @@
+# CLAUDE.md
+
+## Multimodal Agentic RAG 
+
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Status
+
+Phase 0 done (backend). The pnpm workspace lives in [server/](server/): `apps/api`, `packages/shared`, `packages/core`. `apps/web` and `apps/media-worker` are not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
+
+## What this is
+
+A multimodal agentic RAG app:
+- Users upload text, PDF, image, audio and video.
+- Everything is embedded with `gemini-embedding-2` (1536 dims) into one vector space in MongoDB Atlas.
+- A LangGraph.js agent (Claude Sonnet 5.5, with Haiku 5.5 for grading and captions) retrieves, grades, rewrites queries and answers with citations (page, image, mm:ss timestamp).
+
+## Commands
+
+Run from `server/` (pnpm 10, Node 22). Secrets live in `server/.env` (git-ignored; template in `server/.env.example`).
+- `pnpm dev`: API on http://localhost:3000 (`tsx watch`); health at `/api/v1/health`
+- `pnpm dev:inngest`: local Inngest Dev Server (UI on http://localhost:8288), pointed at `/api/inngest`
+- `pnpm --filter @mrag/api inngest:send-test`: send a `system/ping` event
+- `pnpm build` / `pnpm typecheck` / `pnpm lint` / `pnpm test`
+- Single test: `pnpm --filter @mrag/api exec vitest run tests/health.test.ts -t "returns ok"`
+- Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
+- `apps/api/scripts/create-indexes.ts` (Phase 2): creates the Atlas Vector Search and Atlas Search indexes (Mongoose does not manage these)
+
+Workspace notes:
+- Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`. Vercel builds the packages first (`apps/api/vercel.json`).
+- TypeScript is pinned to 6.0.x because typescript-eslint does not support TS 7 yet.
+- ESM with `NodeNext`: relative imports need `.js` extensions.
+
+## Project structure (pnpm monorepo)
+
+```
+apps/
+├── api/            # Express API, deployed as a Vercel function (Vercel project #1)
+│   └── src/
+│       ├── auth/           # jose JWT, argon2, requireAuth middleware
+│       ├── routes/v1/      # auth, uploads, documents, media, chat, threads, feedback
+│       ├── graph/          # LangGraph: state, tools, nodes, edges, prompts, builder
+│       ├── jobs/           # Inngest functions: ingest, ingestMedia, deleteDocument
+│       └── services/       # chatService, documentService, mediaService
+├── media-worker/   # Docker container (node:22 + ffmpeg) serving Inngest functions
+│                   # for audio/video segmentation; hosted off Vercel (Railway/Fly/Cloud Run)
+└── web/            # Vite + React + TS + Tailwind v4 (Vercel project #2)
+    └── src/
+        ├── lib/http/       # tokenStore, axios instance, errors, stream (fetch SSE)
+        ├── lib/api/        # typed Axios calls per resource
+        ├── auth/ pages/ components/{chat,sources,library}/ hooks/
+packages/
+├── shared/         # Zod schemas + TS types: the API contract for both sides
+└── core/           # Mongoose models, db connection, Gemini embed/transcribe clients
+```
+
+## Architecture rules (these span multiple files; don't break them)
+
+- **Tenant isolation:**
+  - Every `Document`, `Chunk` and `Feedback` has a `userId`.
+  - Every `$vectorSearch` must filter on `userId`, and `userId` must be a filter field in the vector index.
+  - Check thread ownership before resuming a LangGraph thread.
+- **Vercel is serverless:**
+  - No long-running workers or in-process queues. Background work runs as Inngest step functions served at `/api/inngest`, split into small steps (e.g. embed in batches) to stay within function time limits.
+  - Cache the Mongoose connection globally.
+  - Rate limiting needs a shared store.
+- **Uploads bypass the API body limit.** The browser uploads to Vercel Blob with a token from `POST /uploads/token`, then calls `POST /documents` to register the file and start ingestion.
+- **Media is never exposed by raw blob URL.** Serve it through the authenticated `/documents/:id/file` and `/media/:chunkId` endpoints, or short-lived signed URLs for `<audio>`/`<video>`. Images go to Claude as base64.
+- **Every chunk has a text version** (`Chunk.text`: the text itself, a caption or a transcript), used for grading, full-text search and context. Claude can't take audio or video, so it gets transcripts and keyframes.
+- **Embedding dimensions are fixed at 1536.** Changing this means changing the vector index and re-embedding everything.
+- **HTTP client split (frontend):**
+  - Axios for every REST call.
+  - `fetch` only for `POST /chat/stream`, reading the same in-memory token from `tokenStore`.
+  - The Axios 401 interceptor must run **one shared refresh** and queue the other failed requests. Parallel refreshes trip refresh-token reuse detection and log the user out.
+  - Moving streaming to Axios's `fetch` adapter is allowed only if it passes the same tests.
+- **Auth:**
+  - Access token (15 min) lives in memory only, never localStorage.
+  - Refresh token sits in an httpOnly, SameSite=Strict cookie, stored hashed and rotated on each use; reusing an old one revokes the family.
+  - `/api/*` is rewritten to the same origin, so there is no CORS.
+- **Contracts live in `packages/shared`.** API responses, SSE events (`step`, `token`, `sources`, `done`, `error`), the `Source` object and the error shape `{ error: { code, message, fieldErrors? } }` are Zod schemas used by both apps.
+
+## Phases (numbered as in PLAN.md)
+
+- **Phase 0, setup:** monorepo, Atlas, both Vercel projects, Inngest (+ Dev Server), test calls to Claude and Gemini.
+- **Phase 1, auth:** User/RefreshToken models, auth routes, `requireAuth`; frontend `tokenStore`, Axios interceptors, AuthContext, Login and Register pages.
+- **Phase 2, text + PDF ingestion:** Blob upload → Inngest → chunks; create indexes; check `$vectorSearch` with the `userId` filter.
+- **Phase 3, basic RAG:** retrieve → generate with citations (`POST /chat` via Axios).
+- **Phase 4, agentic behaviour:** tools, grading, query rewriting (with a loop limit), answer check.
+- **Phase 5, memory + streaming:** MongoDB checkpointer, SSE endpoint, the fetch stream reader; test on a Vercel preview.
+- **Phase 6, frontend:** chat, library, upload progress, text/PDF source cards (Axios + TanStack Query).
+- **Phase 7, images:** image ingestion, `search_by_image`, image blocks in Claude's context, image source cards.
+- **Phase 8, audio + video:** media worker, transcription, timestamp citations, signed media URLs, players.
+- **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.
+- **Phase 10, hardening:** helmet, rate and cost limits, testing refresh-token reuse detection, production deploy.
+
+MVP line: after Phase 7 (text + PDF + images).
