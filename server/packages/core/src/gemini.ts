@@ -4,7 +4,7 @@ import { requireEnv } from "./env.js";
 
 export const EMBEDDING_MODEL = "gemini-embedding-2";
 /** Flash-class model used for transcription. Override with GEMINI_FLASH_MODEL. */
-export const FLASH_MODEL = process.env.GEMINI_FLASH_MODEL || "gemini-flash-latest";
+export const FLASH_MODEL = process.env.GEMINI_FLASH_MODEL || "gemini-3.8-flash";
 
 let client: GoogleGenAI | undefined;
 export function gemini(): GoogleGenAI {
