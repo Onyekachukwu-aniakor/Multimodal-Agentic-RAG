@@ -239,7 +239,7 @@ SSE events: `step` `{ name }`, `token` `{ text }`, `sources` `{ sources[] }`, `d
 
 ## 11. Project structure (pnpm monorepo)
 
-> The workspace root is the `server/` folder of this repository (the tree below starts there); `PLAN.md` and `CLAUDE.md` sit one level up.
+> Actual layout: the pnpm workspace root is the repository root. `apps/api` and `packages/*` below live under `server/`, and `apps/web` lives in `client/` (package `@mrag/web`). The workspace root moved up from `server/` in Phase 1 so the web app can share `packages/shared`.
 
 ```
 multimodal-agentic-rag/

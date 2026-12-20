@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import cookieParser from "cookie-parser";
 import { serve } from "inngest/express";
 import { inngest, functions } from "./jobs/index.js";
 import { v1Router } from "./routes/v1/index.js";
@@ -12,7 +13,7 @@ export function configureApp(app: Express): Express {
   // Inngest calls this over HTTP; requests are verified with INNGEST_SIGNING_KEY.
   app.use("/api/inngest", express.json({ limit: "10mb" }), serve({ client: inngest, functions }));
 
-  app.use("/api/v1", express.json({ limit: "1mb" }), v1Router);
+  app.use("/api/v1", express.json({ limit: "1mb" }), cookieParser(), v1Router);
 
   app.use(notFound);
   app.use(errorHandler);

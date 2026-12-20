@@ -7,7 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Phase 0 complete (2026-12-20): API live at https://multimodal-rag-api.vercel.app, registered with Inngest Cloud. The pnpm workspace lives in [server/](server/): `apps/api`, `packages/shared`, `packages/core`. The frontend lives in [client/](client/) (empty so far); `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
+Phase 0 complete (2026-12-20): API live at https://multimodal-rag-api.vercel.app, registered with Inngest Cloud.
+Phase 1 complete (2026-12-20): auth backend + frontend (web at https://multimodal-rag-web-seven.vercel.app).
+
+The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
 ## What this is
 
@@ -18,26 +21,30 @@ A multimodal agentic RAG app:
 
 ## Commands
 
-Run from `server/` (pnpm 10, Node 22). Secrets live in `server/.env` (git-ignored; template in `server/.env.example`).
-- `pnpm dev`: API on http://localhost:3000 (`tsx watch`); health at `/api/v1/health`
+Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (git-ignored; template in `server/.env.example`).
+- `pnpm dev`: API on http://localhost:3000 and web on http://localhost:5173 (Vite proxies `/api` to the API). `pnpm dev:api` / `pnpm dev:web` for one of them.
 - `pnpm dev:inngest`: local Inngest Dev Server (UI on http://localhost:8288), pointed at `/api/inngest`
 - `pnpm --filter @mrag/api inngest:send-test`: send a `system/ping` event
 - `pnpm build` / `pnpm typecheck` / `pnpm lint` / `pnpm test`
-- Single test: `pnpm --filter @mrag/api exec vitest run tests/health.test.ts -t "returns ok"`
+- Single test: `pnpm --filter @mrag/api exec vitest run tests/auth.test.ts -t "rotates"` or `pnpm --filter @mrag/web exec vitest run src/lib/http/axios.test.ts`
+- API auth tests use `mongodb-memory-server` (MongoDB 7.0.24 by default, override with `MONGOMS_VERSION`).
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
-- `apps/api/scripts/create-indexes.ts` (Phase 2): creates the Atlas Vector Search and Atlas Search indexes (Mongoose does not manage these)
+- `pnpm --filter @mrag/api delete-user <email>`: delete a user and their refresh tokens (cleanup after manual tests)
+- `server/apps/api/scripts/create-indexes.ts` (Phase 2): creates the Atlas Vector Search and Atlas Search indexes (Mongoose does not manage these)
 
 Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
 - `multimodal-rag-api`: root directory `server/apps/api`, env vars set for production + preview. The repo root is linked to it (`.vercel/`), so `vercel deploy` from the repo root deploys the API.
-- `multimodal-rag-web`: root directory `client` (Vite). Its ignored-build-step skips builds until `client/package.json` exists.
+- `multimodal-rag-web`: root directory `client` (Vite). `client/vercel.json` rewrites `/api/*` to the API project (same origin for the browser, so no CORS) and everything else to `index.html`.
+- `APP_ORIGINS` (API env var) lists the web origins allowed to call `/auth/refresh` and `/auth/logout`; locally it defaults to `http://localhost:5173`. Add new web domains there.
 - `.vercelignore` keeps `.env` files out of CLI uploads.
 - Both projects deploy from GitHub `main`. Vercel's Express detection checks `src/app.*` before `src/index.*` and requires the entry to import `express` itself: keep `src/index.ts` as the only file named like an entry that default-exports the app (don't add `src/app.ts`).
 - Inngest comes from the Vercel Marketplace integration (resource `account-copper-cloud`, connected to `multimodal-rag-api`); it manages `INNGEST_EVENT_KEY`/`INNGEST_SIGNING_KEY` in Vercel. Don't add those by hand there. After a deploy that adds or changes Inngest functions, Inngest Cloud resyncs through the integration, or by hand with `curl -X PUT https://multimodal-rag-api.vercel.app/api/inngest`.
 
 Workspace notes:
-- Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`. Vercel builds the packages first (`apps/api/vercel.json`).
+- Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`; the web app's Vite config aliases `@mrag/shared` to its source. Vercel installs from the repo root and builds the packages first (`server/apps/api/vercel.json`, `client/vercel.json`).
 - TypeScript is pinned to 6.0.x because typescript-eslint does not support TS 7 yet.
-- ESM with `NodeNext`: relative imports need `.js` extensions.
+- Server code is ESM with `NodeNext`: relative imports need `.js` extensions. The client uses `Bundler` resolution (no extensions).
+- Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.
 
 ## Project structure (pnpm monorepo)
 

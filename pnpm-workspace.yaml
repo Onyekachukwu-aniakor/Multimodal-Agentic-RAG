@@ -1,0 +1,6 @@
+packages:
+  - "server/apps/*"
+  - "server/packages/*"
+  - "client"
+onlyBuiltDependencies:
+  - esbuild
