@@ -1,32 +1,20 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { connectDb, disconnectDb, RefreshToken, User } from "@mrag/core";
+import { RefreshToken, User } from "@mrag/core";
 import { ApiErrorSchema, AuthResponseSchema, MeResponseSchema } from "@mrag/shared";
-import { resetAuthConfig } from "../src/config.js";
 import { createApp } from "../src/createApp.js";
+import { startTestDb, TEST_ORIGIN } from "./helpers/db.js";
 
-const ORIGIN = "http://localhost:5173";
+const ORIGIN = TEST_ORIGIN;
 const app = createApp();
-let mongod: MongoMemoryServer;
+let stop: () => Promise<void>;
 
 beforeAll(async () => {
-  // Pinned so the cached binary is reused; override with MONGOMS_VERSION.
-  mongod = await MongoMemoryServer.create({ binary: { version: process.env.MONGOMS_VERSION ?? "7.0.24" } });
-  process.env.MONGODB_URI = mongod.getUri("auth-test");
-  process.env.JWT_ACCESS_SECRET = "test-access-secret-that-is-long-enough-123";
-  process.env.JWT_REFRESH_SECRET = "test-refresh-secret-that-is-long-enough-456";
-  process.env.APP_ORIGINS = ORIGIN;
-  process.env.NODE_ENV = "test";
-  resetAuthConfig();
-  await connectDb(process.env.MONGODB_URI);
+  stop = await startTestDb("auth-test");
   await Promise.all([User.init(), RefreshToken.init()]); // build unique indexes
 }, 120_000);
 
-afterAll(async () => {
-  await disconnectDb();
-  await mongod?.stop();
-});
+afterAll(async () => stop?.());
 
 beforeEach(async () => {
   await Promise.all([User.deleteMany({}), RefreshToken.deleteMany({})]);

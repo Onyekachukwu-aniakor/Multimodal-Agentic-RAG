@@ -59,3 +59,9 @@ export function authConfig(): AuthConfig {
 export function resetAuthConfig(): void {
   cached = undefined;
 }
+
+/** Largest upload accepted, from MAX_UPLOAD_MB (default 50). */
+export function maxUploadBytes(): number {
+  const mb = Number(process.env.MAX_UPLOAD_MB ?? 50);
+  return (Number.isFinite(mb) && mb > 0 ? mb : 50) * 1024 * 1024;
+}

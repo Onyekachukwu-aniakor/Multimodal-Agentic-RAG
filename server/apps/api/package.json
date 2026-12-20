@@ -12,18 +12,26 @@
     "smoke:claude": "tsx --conditions=development scripts/smoke-claude.ts",
     "smoke:gemini": "tsx --conditions=development scripts/smoke-gemini.ts",
     "inngest:send-test": "tsx --conditions=development scripts/send-test-event.ts",
-    "delete-user": "tsx --conditions=development scripts/delete-user.ts"
+    "delete-user": "tsx --conditions=development scripts/delete-user.ts",
+    "create-indexes": "tsx --conditions=development scripts/create-indexes.ts",
+    "check:vector-search": "tsx --conditions=development scripts/check-vector-search.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
+    "@langchain/textsplitters": "^1.0.2",
     "@mrag/core": "workspace:*",
     "@mrag/shared": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
+    "@vercel/blob": "^3.0.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "inngest": "^4.28.1",
     "jose": "^6.3.1",
+    "mammoth": "^1.13.1",
+    "mongoose": "^9.13.6",
+    "pdf-lib": "^1.17.1",
+    "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

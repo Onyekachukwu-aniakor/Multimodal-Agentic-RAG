@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Phase 0 complete (2026-12-20): API live at https://multimodal-rag-api.vercel.app, registered with Inngest Cloud.
 Phase 1 complete (2026-12-20): auth backend + frontend (web at https://multimodal-rag-web-seven.vercel.app).
+Phase 2 complete (2026-12-20): text/Markdown/DOCX/PDF upload → private Blob → Inngest ingestion → embedded chunks; Atlas indexes created; `$vectorSearch` tenant isolation checked. A minimal upload list sits on the home page (full library UI is Phase 6).
 
 The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
@@ -30,13 +31,16 @@ Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (gi
 - API auth tests use `mongodb-memory-server` (MongoDB 7.0.24 by default, override with `MONGOMS_VERSION`).
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
 - `pnpm --filter @mrag/api delete-user <email>`: delete a user and their refresh tokens (cleanup after manual tests)
-- `server/apps/api/scripts/create-indexes.ts` (Phase 2): creates the Atlas Vector Search and Atlas Search indexes (Mongoose does not manage these)
+- `pnpm --filter @mrag/api create-indexes`: creates/updates regular indexes plus the Atlas Vector Search (`chunk_vector`) and Atlas Search (`chunk_text`) indexes (Mongoose doesn't manage those). Safe to rerun; rerun after changing index definitions.
+- `pnpm --filter @mrag/api check:vector-search`: live check that `$vectorSearch` never returns another user's chunks (creates and removes two throwaway users)
+- Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running.
 
 Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
 - `multimodal-rag-api`: root directory `server/apps/api`, env vars set for production + preview. The repo root is linked to it (`.vercel/`), so `vercel deploy` from the repo root deploys the API.
 - `multimodal-rag-web`: root directory `client` (Vite). `client/vercel.json` rewrites `/api/*` to the API project (same origin for the browser, so no CORS) and everything else to `index.html`.
 - `APP_ORIGINS` (API env var) lists the web origins allowed to call `/auth/refresh` and `/auth/logout`; locally it defaults to `http://localhost:5173`. Add new web domains there.
 - `.vercelignore` keeps `.env` files out of CLI uploads.
+- Vercel Blob: private store `multimodal-rag-files` connected to `multimodal-rag-api` (manages `BLOB_READ_WRITE_TOKEN`; copy it into `server/.env` for local work). Never return blob URLs to the browser; stream through `/documents/:id/file` (and later `/media/:chunkId`).
 - Both projects deploy from GitHub `main`. Vercel's Express detection checks `src/app.*` before `src/index.*` and requires the entry to import `express` itself: keep `src/index.ts` as the only file named like an entry that default-exports the app (don't add `src/app.ts`).
 - Inngest comes from the Vercel Marketplace integration (resource `account-copper-cloud`, connected to `multimodal-rag-api`); it manages `INNGEST_EVENT_KEY`/`INNGEST_SIGNING_KEY` in Vercel. Don't add those by hand there. After a deploy that adds or changes Inngest functions, Inngest Cloud resyncs through the integration, or by hand with `curl -X PUT https://multimodal-rag-api.vercel.app/api/inngest`.
 
@@ -44,6 +48,7 @@ Workspace notes:
 - Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`; the web app's Vite config aliases `@mrag/shared` to its source. Vercel installs from the repo root and builds the packages first (`server/apps/api/vercel.json`, `client/vercel.json`).
 - TypeScript is pinned to 6.0.x because typescript-eslint does not support TS 7 yet.
 - Server code is ESM with `NodeNext`: relative imports need `.js` extensions. The client uses `Bundler` resolution (no extensions).
+- Ingestion: chunks are inserted without embeddings, then `embed-batch-N` steps fill them in (`embedding` missing = not yet embedded; the vector index skips those). All vector queries go through `vectorSearch()` in `server/apps/api/src/services/retrieval.ts`, which always adds the `userId` filter.
 - Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.
 
 ## Project structure (pnpm monorepo)

@@ -24,24 +24,39 @@ export function cosine(a: number[], b: number[]): number {
   return dot / (Math.hypot(...a) * Math.hypot(...b));
 }
 
-async function embedParts(parts: Part[]): Promise<number[]> {
+/** One item to embed: text, or inline bytes (image, PDF page, ...). */
+export type EmbedInput = { text: string } | { data: Buffer; mimeType: string };
+
+function toPart(item: EmbedInput): Part {
+  return "text" in item ? { text: item.text } : { inlineData: { mimeType: item.mimeType, data: item.data.toString("base64") } };
+}
+
+/**
+ * Embeds several items in one request, one vector per item.
+ * Each item must be its own Content object: an array of plain strings is
+ * combined into a single embedding by gemini-embedding-2.
+ */
+export async function embedMany(items: EmbedInput[]): Promise<number[][]> {
+  if (items.length === 0) return [];
   const res = await gemini().models.embedContent({
     model: EMBEDDING_MODEL,
-    contents: [{ role: "user", parts }],
+    contents: items.map((item) => ({ role: "user", parts: [toPart(item)] })),
     config: { outputDimensionality: EMBEDDING_DIMENSIONS },
   });
-  const values = res.embeddings?.[0]?.values;
-  if (!values) throw new Error("Gemini returned no embedding");
-  if (values.length !== EMBEDDING_DIMENSIONS) {
-    throw new Error(`Expected ${EMBEDDING_DIMENSIONS} dims, got ${values.length}`);
+  const vectors = res.embeddings?.map((e) => e.values ?? []) ?? [];
+  if (vectors.length !== items.length) {
+    throw new Error(`Gemini returned ${vectors.length} embeddings for ${items.length} inputs`);
   }
-  return normalize(values);
+  for (const v of vectors) {
+    if (v.length !== EMBEDDING_DIMENSIONS) throw new Error(`Expected ${EMBEDDING_DIMENSIONS} dims, got ${v.length}`);
+  }
+  return vectors.map(normalize);
 }
 
-export function embedText(text: string): Promise<number[]> {
-  return embedParts([{ text }]);
+export async function embedText(text: string): Promise<number[]> {
+  return (await embedMany([{ text }]))[0]!;
 }
 
-export function embedImage(data: Buffer, mimeType: string): Promise<number[]> {
-  return embedParts([{ inlineData: { mimeType, data: data.toString("base64") } }]);
+export async function embedImage(data: Buffer, mimeType: string): Promise<number[]> {
+  return (await embedMany([{ data, mimeType }]))[0]!;
 }

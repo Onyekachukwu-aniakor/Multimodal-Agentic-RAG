@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../auth/AuthContext";
+import { Library } from "../components/library/Library";
 import { Button } from "../components/ui/Button";
 import { me } from "../lib/api/auth";
 
@@ -19,11 +20,14 @@ export function HomePage() {
           </Button>
         </div>
       </header>
-      <main className="mx-auto max-w-2xl px-6 py-16 text-center">
+      <main className="mx-auto max-w-2xl px-6 py-12 text-center">
         <h1 className="text-2xl font-semibold">Hi {user?.name} 👋</h1>
         <p className="mt-2 text-slate-500">
-          You're signed in. Uploads and chat arrive in later phases.
+          Upload documents to build your knowledge base. Chat arrives in a later phase.
         </p>
+        <div className="mt-10">
+          <Library />
+        </div>
         <p className="mt-6 text-xs text-slate-400">
           {profile.isPending ? "Checking session…" : profile.isError ? "Couldn't load your profile." : `Member since ${new Date(profile.data.createdAt).toLocaleDateString()}`}
         </p>

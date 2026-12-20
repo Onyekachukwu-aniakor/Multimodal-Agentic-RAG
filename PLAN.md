@@ -69,7 +69,7 @@ user message (text and/or image)
 | Vector search | Atlas Vector Search; filter fields `userId`, `modality`, `documentId` |
 | Full-text search | Atlas Search on `Chunk.text` |
 | Memory | `@langchain/langgraph-checkpoint-mongodb` |
-| File storage | Vercel Blob (originals + derived media) |
+| File storage | Vercel Blob, **private** store `multimodal-rag-files` (originals + derived media); paths `users/<userId>/uploads/…` and `users/<userId>/docs/<documentId>/…` |
 | Background jobs | Inngest |
 | Parsing | `pdf-parse` / `unpdf`, `mammoth`, `@langchain/textsplitters` |
 | PDF page images | `unpdf` / `pdfjs-dist` |
@@ -139,6 +139,8 @@ Rules:
 
 - **Text / DOCX:** `parse` → `chunk` → `embed-batch-N` → `finalize`
 - **PDF:** `split-pages` → `render-page-images` → `extract-text` → `embed-pages-batch-N` → `caption-pages` (optional) → `finalize`
+  - *As built (Phase 2):* one `parse-and-chunk` step splits the PDF into single-page PDFs (pdf-lib, stored in Blob) and extracts each page's text (unpdf). `gemini-embedding-2` embeds each single-page PDF directly, so no page images are rendered. Pages with almost no text get a Claude Haiku caption (`caption-pages`). Pages with more than about 3,000 characters also get text chunks. Page thumbnail images for the UI are deferred to Phase 7.
+  - Gemini finding: an array of plain strings in one `embedContent` call returns **one combined** embedding. Batch with one Content object per item (`embedMany` in `packages/core`).
 - **Image:** `normalize` (`sharp`) → `caption` (Haiku) → `embed` → `finalize`
 - **Audio / video:** `media/segment.requested` (media worker) → `transcribe-segments` (Gemini) → `embed-segments-batch-N` → `finalize`
 
@@ -161,7 +163,7 @@ RefreshToken  { _id, userId, tokenHash, family, expiresAt (TTL), revokedAt, repl
 Document      { _id, userId, filename, mimeType,
                 kind: 'text'|'pdf'|'image'|'audio'|'video',
                 blobUrl, sizeBytes, durationSec?, pageCount?,
-                status: 'uploaded'|'processing'|'ready'|'failed',
+                status: 'uploaded'|'processing'|'ready'|'failed'|'deleting',
                 progress: { stage, done, total }, chunkCount, error, createdAt }
 
 Chunk         { _id, userId, documentId,
