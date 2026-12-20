@@ -1,11 +1,11 @@
-import express from "express";
+import express, { type Express } from "express";
 import { serve } from "inngest/express";
 import { inngest, functions } from "./jobs/index.js";
 import { v1Router } from "./routes/v1/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
 
-export function createApp() {
-  const app = express();
+/** Adds middleware, routes and error handling to an Express app. */
+export function configureApp(app: Express): Express {
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
@@ -17,4 +17,8 @@ export function createApp() {
   app.use(notFound);
   app.use(errorHandler);
   return app;
+}
+
+export function createApp(): Express {
+  return configureApp(express());
 }
