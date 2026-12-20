@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+// Named import: Vercel compiles functions with CommonJS type resolution, where the default import breaks.
+import { Anthropic } from "@anthropic-ai/sdk";
 
 const HELPER_MODEL = "claude-haiku-5-5";
 let client: Anthropic | undefined;
