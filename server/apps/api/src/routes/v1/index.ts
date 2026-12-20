@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authRouter } from "./auth.js";
+import { chatRouter } from "./chat.js";
 import { documentsRouter } from "./documents.js";
 import { healthRouter } from "./health.js";
 import { uploadsRouter } from "./uploads.js";
@@ -10,3 +11,4 @@ v1Router.use("/auth", authRouter);
 // Everything below requires a signed-in user (requireAuth inside each router).
 v1Router.use("/uploads", uploadsRouter);
 v1Router.use("/documents", documentsRouter);
+v1Router.use("/chat", chatRouter);

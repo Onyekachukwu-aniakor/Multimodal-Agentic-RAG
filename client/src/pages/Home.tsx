@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../auth/AuthContext";
+import { AskPanel } from "../components/chat/AskPanel";
 import { Library } from "../components/library/Library";
 import { Button } from "../components/ui/Button";
 import { me } from "../lib/api/auth";
 
-/** Placeholder until the chat UI (Phase 6). Loads /auth/me through the authenticated Axios instance. */
+/** Simple home page until the chat UI (Phase 6). Loads /auth/me through the authenticated Axios instance. */
 export function HomePage() {
   const { user, logout } = useAuth();
   const profile = useQuery({ queryKey: ["me"], queryFn: ({ signal }) => me(signal) });
@@ -23,9 +24,10 @@ export function HomePage() {
       <main className="mx-auto max-w-2xl px-6 py-12 text-center">
         <h1 className="text-2xl font-semibold">Hi {user?.name} 👋</h1>
         <p className="mt-2 text-slate-500">
-          Upload documents to build your knowledge base. Chat arrives in a later phase.
+          Upload documents, then ask questions about them. Answers cite the passages they come from.
         </p>
-        <div className="mt-10">
+        <div className="mt-10 space-y-6">
+          <AskPanel />
           <Library />
         </div>
         <p className="mt-6 text-xs text-slate-400">

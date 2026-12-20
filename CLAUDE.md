@@ -10,6 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Phase 0 complete (2026-12-20): API live at https://multimodal-rag-api.vercel.app, registered with Inngest Cloud.
 Phase 1 complete (2026-12-20): auth backend + frontend (web at https://multimodal-rag-web-seven.vercel.app).
 Phase 2 complete (2026-12-20): text/Markdown/DOCX/PDF upload → private Blob → Inngest ingestion → embedded chunks; Atlas indexes created; `$vectorSearch` tenant isolation checked. A minimal upload list sits on the home page (full library UI is Phase 6).
+Phase 3 complete (2026-12-20): `POST /chat` retrieves the user's top chunks and answers with Claude Sonnet 5.5 using `search_result` citations, returned as `[n]` markers plus the cited `sources[]`. Stateless (no thread history until Phase 5). A minimal question box sits on the home page.
 
 The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
@@ -49,6 +50,7 @@ Workspace notes:
 - TypeScript is pinned to 6.0.x because typescript-eslint does not support TS 7 yet.
 - Server code is ESM with `NodeNext`: relative imports need `.js` extensions. The client uses `Bundler` resolution (no extensions).
 - Ingestion: chunks are inserted without embeddings, then `embed-batch-N` steps fill them in (`embedding` missing = not yet embedded; the vector index skips those). All vector queries go through `vectorSearch()` in `server/apps/api/src/services/retrieval.ts`, which always adds the `userId` filter.
+- Chat (Phase 3): `server/apps/api/src/services/chatService.ts` does retrieve → generate. Chunks go to Claude as `search_result` blocks (one text block per paragraph); `assembleAnswer()` turns citations into `[n]` markers where `[n]` is `sources[n-1]` (cited chunks only, in first-cited order). No hits → fixed answer without calling Claude. Sonnet 5.5 runs at effort `low` with `fallbacks: "default"`. The client's `sendChat` uses a 120 s Axios timeout.
 - Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.
 
 ## Project structure (pnpm monorepo)

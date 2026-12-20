@@ -219,7 +219,7 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 | `DELETE` | `/api/v1/documents/:id` | Axios | Start deletion |
 | `GET` | `/api/v1/media/:chunkId` | Axios (blob) | Authenticated derived media |
 | `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players |
-| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId? }` → `{ answer, sources[], threadId }` |
+| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId }` |
 | `POST` | `/api/v1/chat/stream` | **fetch** | SSE: tokens, steps, `sources`, `done` |
 | `GET` | `/api/v1/threads` | Axios | List threads |
 | `GET` | `/api/v1/threads/:id` | Axios | Thread history |
@@ -313,6 +313,13 @@ VITE_API_BASE_URL=/api/v1
    - Frontend: `tokenStore`, the Axios instance with interceptors and a single shared refresh, `AuthContext`, Login and Register pages.
 3. **Phase 2, text + PDF ingestion:** Blob upload → Inngest → chunks; create the indexes; test `$vectorSearch` with the `userId` filter.
 4. **Phase 3, basic RAG:** retrieve → generate with citations; `POST /chat` called through Axios.
+   - *As built:*
+     - `POST /chat` embeds the message and runs `vectorSearch()` (top 8, user-scoped, chunks of `deleting` documents dropped).
+     - It passes the hits to Claude Sonnet 5.5 as `search_result` blocks with citations on, one text block per paragraph. Effort is `low`, with the `"default"` server-side fallback on refusals.
+     - Answers come back with `[n]` markers. `sources[]` holds only the cited chunks, numbered in order of first citation, so marker `[n]` is `sources[n-1]`. If nothing matches, the API answers without calling Claude.
+     - Context is the chunk text only (text, extracted page text or page caption); PDF page images go into the context in Phase 4/7.
+     - Phase 3 is stateless: there is no history yet, and `threadId` is returned (echoed, or a new UUID) only so the contract is stable. Stored threads and the ownership check arrive with the checkpointer in Phase 5.
+     - `documentIds?` limits the search to some documents. `images?` arrives in Phase 7.
 5. **Phase 4, agentic behaviour:** tools, grading, query rewriting, answer check.
 6. **Phase 5, memory and streaming:**
    - MongoDB checkpointer, SSE endpoint, the `fetch` reader in `stream.ts`. Test on a Vercel preview.
