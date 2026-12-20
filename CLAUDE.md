@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Phase 0 done (backend). The pnpm workspace lives in [server/](server/): `apps/api`, `packages/shared`, `packages/core`. `apps/web` and `apps/media-worker` are not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
+Phase 0 done (backend). The pnpm workspace lives in [server/](server/): `apps/api`, `packages/shared`, `packages/core`. The frontend lives in [client/](client/) (empty so far); `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
 ## What this is
 
@@ -26,6 +26,11 @@ Run from `server/` (pnpm 10, Node 22). Secrets live in `server/.env` (git-ignore
 - Single test: `pnpm --filter @mrag/api exec vitest run tests/health.test.ts -t "returns ok"`
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
 - `apps/api/scripts/create-indexes.ts` (Phase 2): creates the Atlas Vector Search and Atlas Search indexes (Mongoose does not manage these)
+
+Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
+- `multimodal-rag-api`: root directory `server/apps/api`, env vars set for production + preview. The repo root is linked to it (`.vercel/`), so `vercel deploy` from the repo root deploys the API.
+- `multimodal-rag-web`: root directory `client` (Vite). Its ignored-build-step skips builds until `client/package.json` exists.
+- `.vercelignore` keeps `.env` files out of CLI uploads.
 
 Workspace notes:
 - Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`. Vercel builds the packages first (`apps/api/vercel.json`).
