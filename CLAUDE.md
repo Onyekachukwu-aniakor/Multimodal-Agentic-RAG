@@ -32,7 +32,7 @@ Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
 - `multimodal-rag-web`: root directory `client` (Vite). Its ignored-build-step skips builds until `client/package.json` exists.
 - `.vercelignore` keeps `.env` files out of CLI uploads.
 - Both projects deploy from GitHub `main`. Vercel's Express detection checks `src/app.*` before `src/index.*` and requires the entry to import `express` itself: keep `src/index.ts` as the only file named like an entry that default-exports the app (don't add `src/app.ts`).
-- After a deploy that adds or changes Inngest functions, Inngest Cloud resyncs through the Vercel integration, or by hand with `curl -X PUT https://multimodal-rag-api.vercel.app/api/inngest`.
+- Inngest comes from the Vercel Marketplace integration (resource `account-copper-cloud`, connected to `multimodal-rag-api`); it manages `INNGEST_EVENT_KEY`/`INNGEST_SIGNING_KEY` in Vercel. Don't add those by hand there. After a deploy that adds or changes Inngest functions, Inngest Cloud resyncs through the integration, or by hand with `curl -X PUT https://multimodal-rag-api.vercel.app/api/inngest`.
 
 Workspace notes:
 - Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`. Vercel builds the packages first (`apps/api/vercel.json`).
