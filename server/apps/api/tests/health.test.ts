@@ -8,7 +8,7 @@ vi.mock("@mrag/core", async (importOriginal) => ({
   pingDb: () => pingDb(),
 }));
 
-const { createApp } = await import("../src/app.js");
+const { createApp } = await import("../src/createApp.js");
 const app = createApp();
 
 describe("GET /api/v1/health", () => {

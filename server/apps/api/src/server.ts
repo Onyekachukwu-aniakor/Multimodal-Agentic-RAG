@@ -1,7 +1,7 @@
 // Local development server (`pnpm dev`). Not used on Vercel.
 import "./loadEnv.js";
 import { getEnv } from "@mrag/core";
-import { createApp } from "./app.js";
+import { createApp } from "./createApp.js";
 
 const { PORT } = getEnv();
 createApp().listen(PORT, () => {

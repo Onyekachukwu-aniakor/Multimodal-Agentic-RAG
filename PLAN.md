@@ -246,7 +246,7 @@ multimodal-agentic-rag/
 ├── apps/
 │   ├── api/                          # Vercel project #1 (Express)
 │   │   ├── src/
-│   │   │   ├── app.ts                # Express, helmet, cookie-parser, routes, error handler
+│   │   │   ├── createApp.ts          # Express, helmet, cookie-parser, routes, error handler
 │   │   │   ├── index.ts              # Vercel entry
 │   │   │   ├── config.ts
 │   │   │   ├── auth/                 # tokens.ts, passwords.ts, middleware.ts
