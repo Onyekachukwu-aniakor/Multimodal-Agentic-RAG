@@ -56,7 +56,7 @@ export const ingestDocument = inngest.createFunction(
     const prepared = await step.run("parse-and-chunk", async () => {
       await connectDb();
       const doc = await DocumentModel.findOne({ _id: documentId, userId });
-      if (!doc || doc.status === "deleting") return { skip: true as const };
+      if (!doc || doc.status === "deleting") return { skip: true, total: 0, captions: 0 };
       await DocumentModel.updateOne({ _id: documentId }, { $set: { status: "processing", progress: { stage: "parsing", done: 0, total: 0 } }, $unset: { error: 1 } });
       await Chunk.deleteMany({ documentId }); // idempotent on retry
 
@@ -97,7 +97,7 @@ export const ingestDocument = inngest.createFunction(
       if (chunks.length === 0) throw new NonRetriableError("No text could be extracted from this file");
       await Chunk.insertMany(chunks.map((c) => ({ ...c, userId, documentId })));
       await setProgress(documentId, "embedding", 0, chunks.length, pageCount ? { pageCount } : {});
-      return { skip: false as const, total: chunks.length, captions: chunks.filter((c) => c.metadata?.needsCaption).length };
+      return { skip: false, total: chunks.length, captions: chunks.filter((c) => c.metadata?.needsCaption).length };
     });
     if (prepared.skip) return { skipped: true };
 
