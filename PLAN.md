@@ -178,7 +178,8 @@ Thread        { _id /* = LangGraph thread_id */, userId, title, turnCount, lastM
                 // The conversation itself lives in the LangGraph checkpoint (MongoDBSaver,
                 // collections `checkpoints` / `checkpoint_writes`), including a display transcript.
 
-Feedback      { _id, userId, threadId, messageId, rating, comment, createdAt }
+Feedback      { _id, userId, threadId, messageId /* assistant message in the transcript */,
+                rating: 'up'|'down', comment?, createdAt, updatedAt }   // unique { userId, messageId }
 ```
 
 Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas search indexes):
@@ -367,7 +368,7 @@ VITE_API_BASE_URL=/api/v1
      - **Library:** drag-and-drop or pick several files; they upload one at a time with a progress bar (Vercel Blob `onUploadProgress`), and unsupported types are rejected before upload. The list polls every 2 s while anything is processing and shows the stage (Reading, Indexing) with a progress bar; filter by type and search by name; delete with an inline confirm.
      - **Document page:** details (size, pages, passages indexed, date), live progress, Open file, Ask about this document, delete.
      - **Tests:** MSW page tests drive the whole app (`test/render.tsx`). The UI was also driven end to end in Edge (playwright-core, a scratch script) against local dev servers with real Claude, Gemini and Atlas.
-     - Feedback (thumbs up/down) is not built yet: it needs the `POST /feedback` route as well.
+     - **Feedback (added after Phase 6):** `POST /feedback` `{ threadId, messageId, rating: 'up'|'down', comment? }` rates an answer. The thread must be the user's and `messageId` an assistant message in its transcript (404 otherwise). One `Feedback` per user and message (unique index): rating again replaces the rating and comment. `GET /threads/:id` attaches the user's own `feedback` to assistant messages; deleting a thread (or the user, `delete-user`) deletes its feedback. In the UI, "Was this helpful?" sits under each answer; a thumbs down asks what was wrong (optional).
 8. **Phase 7, images:** ingestion, `search_by_image`, image blocks in Claude's context, image source cards (blob URLs from Axios).
 9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
 10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.

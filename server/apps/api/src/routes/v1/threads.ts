@@ -1,40 +1,38 @@
 import { Router } from "express";
-import { Thread, toThreadDto } from "@mrag/core";
+import { Feedback, Thread, toThreadDto } from "@mrag/core";
 import type { ThreadDetailResponse } from "@mrag/shared";
 import { requireAuth } from "../../auth/middleware.js";
 import { getTranscript } from "../../graph/builder.js";
 import { deleteThreadCheckpoints } from "../../graph/checkpointer.js";
 import { AppError } from "../../http/errors.js";
-import { objectIdParam } from "../../http/params.js";
 import { withDb } from "../../http/withDb.js";
+import { findOwnedThread, withFeedback } from "../../services/threads.js";
 
 export const threadsRouter = Router();
 threadsRouter.use(requireAuth, withDb);
-
-/** The user's own thread, or 404 (also when it belongs to someone else). */
-async function findOwned(userId: string, id: unknown) {
-  const thread = await Thread.findOne({ _id: objectIdParam(id), userId });
-  if (!thread) throw new AppError("NOT_FOUND", "Conversation not found");
-  return thread;
-}
 
 threadsRouter.get("/", async (req, res) => {
   const threads = await Thread.find({ userId: req.auth!.userId }).sort({ lastMessageAt: -1 }).limit(100);
   res.json({ threads: threads.map(toThreadDto) });
 });
 
+/** The thread with its transcript; assistant messages carry the user's own rating. */
 threadsRouter.get("/:id", async (req, res) => {
-  const thread = await findOwned(req.auth!.userId, req.params.id);
-  const body: ThreadDetailResponse = { thread: toThreadDto(thread), messages: await getTranscript(thread._id.toString(), thread.checkpointId) };
+  const userId = req.auth!.userId;
+  const thread = await findOwnedThread(userId, req.params.id);
+  const threadId = thread._id.toString();
+  const messages = await withFeedback(userId, threadId, await getTranscript(threadId, thread.checkpointId));
+  const body: ThreadDetailResponse = { thread: toThreadDto(thread), messages };
   res.json(body);
 });
 
 threadsRouter.delete("/:id", async (req, res) => {
-  const thread = await findOwned(req.auth!.userId, req.params.id);
+  const thread = await findOwnedThread(req.auth!.userId, req.params.id);
   if (thread.runningUntil && thread.runningUntil > new Date()) {
     throw new AppError("CONFLICT", "A reply in this conversation is still being written. Try again in a moment.");
   }
   await deleteThreadCheckpoints(thread._id.toString());
+  await Feedback.deleteMany({ threadId: thread._id });
   await Thread.deleteOne({ _id: thread._id });
   res.status(204).end();
 });

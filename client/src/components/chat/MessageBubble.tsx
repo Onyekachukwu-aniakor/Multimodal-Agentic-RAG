@@ -2,6 +2,7 @@ import { useState } from "react";
 import { sourceTitle, splitCitations } from "../../lib/citations";
 import type { ChatTurn } from "../../hooks/useChatStream";
 import { SourceList, sourceElementId } from "../sources/SourceList";
+import { FeedbackBar } from "./FeedbackBar";
 
 /** Answer text with its [n] markers as buttons that highlight and scroll to source card n. */
 function AnswerText({ turn, onCite }: { turn: ChatTurn; onCite: (n: number) => void }) {
@@ -27,7 +28,8 @@ function AnswerText({ turn, onCite }: { turn: ChatTurn; onCite: (n: number) => v
   );
 }
 
-export function MessageBubble({ turn }: { turn: ChatTurn }) {
+/** `threadId` is null until the conversation exists; answers can be rated once it does. */
+export function MessageBubble({ turn, threadId }: { turn: ChatTurn; threadId: string | null }) {
   const [active, setActive] = useState<number | null>(null);
 
   if (turn.role === "user") {
@@ -50,6 +52,7 @@ export function MessageBubble({ turn }: { turn: ChatTurn }) {
     <li className="max-w-full">
       <AnswerText turn={turn} onCite={cite} />
       {turn.sources && turn.sources.length > 0 && <SourceList messageId={turn.id} sources={turn.sources} active={active} />}
+      {threadId && <FeedbackBar threadId={threadId} messageId={turn.id} initial={turn.feedback} />}
     </li>
   );
 }

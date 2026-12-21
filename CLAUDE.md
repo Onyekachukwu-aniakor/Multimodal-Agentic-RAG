@@ -34,7 +34,7 @@ Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (gi
 - Single test: `pnpm --filter @mrag/api exec vitest run tests/auth.test.ts -t "rotates"` or `pnpm --filter @mrag/web exec vitest run src/lib/http/axios.test.ts`
 - API auth tests use `mongodb-memory-server` (MongoDB 7.0.24 by default, override with `MONGOMS_VERSION`).
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
-- `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens and conversations (threads + checkpoints) for cleanup after manual tests. Delete their documents through the API first.
+- `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens, conversations (threads + checkpoints) and feedback for cleanup after manual tests. Delete their documents through the API first.
 - `pnpm --filter @mrag/api create-indexes`: creates/updates regular indexes plus the Atlas Vector Search (`chunk_vector`) and Atlas Search (`chunk_text`) indexes (Mongoose doesn't manage those). Safe to rerun; rerun after changing index definitions.
 - `pnpm --filter @mrag/api check:vector-search`: live check that `$vectorSearch` never returns another user's chunks (creates and removes two throwaway users)
 - Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running.
@@ -69,6 +69,7 @@ Workspace notes:
     - On Vercel a disconnect does not reach Express (tested 2026-12-21, even with `supportsCancellation` in `server/apps/api/vercel.json`): the run finishes and the turn is saved. Both chat routes pass their run to `waitUntil` so cleanup would still finish if Vercel cancels. See PLAN.md Phase 5.
   - The answer check sees the last three transcript turns, so answers about the conversation itself pass.
   - Client: `streamChat()` shares `refreshSession()`/`endSession()` with Axios; `useChatStream` clears the draft on `search`/`retry` steps.
+- Feedback: `POST /feedback` (`routes/v1/feedback.ts`) checks thread ownership with `findOwnedThread()` (`services/threads.ts`) and that the message is an assistant message of the transcript at `Thread.checkpointId`; it upserts one `Feedback` per user and message. `GET /threads/:id` adds the user's ratings (`withFeedback()`); deleting a thread deletes its feedback. UI: `components/chat/FeedbackBar.tsx`.
 - Frontend (Phase 6): pages in `client/src/pages` (`ChatPage`, `LibraryPage`, `DocumentDetailPage`) inside `components/AppShell.tsx`. Query keys live with their hooks (`documentKeys`, `threadKeys`). A new conversation's first answer seeds the thread and list caches before navigating to `/chat/:threadId`. PDF files open through `useOpenDocument()` (Axios blob, then `blob:…#page=n` in a tab opened at click time). No shadcn/ui: small components in `components/ui`.
 - Client tests: `src/test/render.tsx` renders the whole app at a URL, signed in, with a `location` probe. In Vitest, `beforeEach(() => mock.mockReset())` returns the mock and Vitest calls it as a cleanup hook: use a block body.
   - Tests mock `src/graph/llm.js` (graph.test.ts, with the real MongoDBSaver on mongodb-memory-server) or the graph builder (chat.test.ts). The client's `sendChat` (non-streaming) uses a 120 s Axios timeout.

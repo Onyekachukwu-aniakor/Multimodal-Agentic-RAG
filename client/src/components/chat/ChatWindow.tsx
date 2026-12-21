@@ -53,7 +53,7 @@ export function ChatWindow({
           ) : (
             <ol className="space-y-6" aria-label="Conversation" aria-live="polite">
               {chat.turns.map((turn) => (
-                <MessageBubble key={turn.id} turn={turn} />
+                <MessageBubble key={turn.id} turn={turn} threadId={chat.threadId} />
               ))}
               {chat.pending && (
                 <li className="space-y-2">

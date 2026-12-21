@@ -1,8 +1,8 @@
-// Deletes one user with their refresh tokens and conversations (threads + checkpoints):
+// Deletes one user with their refresh tokens, conversations (threads + checkpoints) and feedback:
 //   pnpm --filter @mrag/api delete-user <email>
 // Documents are not touched: delete them through the API first (that also removes chunks and blobs).
 import "../src/loadEnv.js";
-import { connectDb, disconnectDb, RefreshToken, Thread, User } from "@mrag/core";
+import { connectDb, disconnectDb, Feedback, RefreshToken, Thread, User } from "@mrag/core";
 import { deleteThreadCheckpoints } from "../src/graph/checkpointer.js";
 
 const email = process.argv[2]?.trim().toLowerCase();
@@ -18,6 +18,7 @@ if (!user) {
   const threads = await Thread.find({ userId: user._id }, { _id: 1 }).lean();
   for (const t of threads) await deleteThreadCheckpoints(t._id.toString());
   await Thread.deleteMany({ userId: user._id });
+  await Feedback.deleteMany({ userId: user._id });
   const { deletedCount } = await RefreshToken.deleteMany({ userId: user._id });
   await User.deleteOne({ _id: user._id });
   console.log(`Deleted ${email}, ${threads.length} conversation(s) and ${deletedCount} refresh token(s)`);

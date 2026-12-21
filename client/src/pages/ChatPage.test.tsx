@@ -169,6 +169,39 @@ describe("chat page", () => {
     expect(await screen.findByText("No conversations yet.")).toBeInTheDocument();
   });
 
+  it("rates an answer: shows the saved rating, switches to thumbs down and sends a comment", async () => {
+    const bodies: unknown[] = [];
+    baseHandlers([makeThread()]);
+    server.use(
+      http.get(`*/api/v1/threads/${ids.thread}`, () =>
+        HttpResponse.json({ thread: makeThread(), messages: [transcript[0], { ...transcript[1], feedback: { rating: "up" } }] }),
+      ),
+      http.post("*/api/v1/feedback", async ({ request }) => {
+        const body = (await request.json()) as { messageId: string; rating: string; comment?: string };
+        bodies.push(body);
+        return HttpResponse.json({ messageId: body.messageId, feedback: { rating: body.rating, ...(body.comment ? { comment: body.comment } : {}) } });
+      }),
+    );
+    renderApp(`/chat/${ids.thread}`);
+
+    const good = await screen.findByRole("button", { name: "Good answer" });
+    const bad = screen.getByRole("button", { name: "Bad answer" });
+    expect(good).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Thanks for the feedback.")).not.toBeInTheDocument();
+
+    await userEvent.click(bad);
+    await waitFor(() => expect(bad).toHaveAttribute("aria-pressed", "true"));
+    expect(good).toHaveAttribute("aria-pressed", "false");
+    await userEvent.type(screen.getByLabelText("What was wrong? (optional)"), "It cites the wrong quarter.");
+    await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+    expect(await screen.findByText("Thanks, your note was saved.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("What was wrong? (optional)")).not.toBeInTheDocument();
+    expect(bodies).toEqual([
+      { threadId: ids.thread, messageId: "m1", rating: "down" },
+      { threadId: ids.thread, messageId: "m1", rating: "down", comment: "It cites the wrong quarter." },
+    ]);
+  });
+
   it("says so when a conversation doesn't exist", async () => {
     baseHandlers();
     server.use(

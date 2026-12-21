@@ -3,7 +3,7 @@
 // - Atlas Vector Search index on chunks.embedding (Mongoose doesn't manage these)
 // - Atlas Search (full-text) index on chunks.text
 import "../src/loadEnv.js";
-import { Chunk, connectDb, disconnectDb, DocumentModel, RefreshToken, Thread, User } from "@mrag/core";
+import { Chunk, connectDb, disconnectDb, DocumentModel, Feedback, RefreshToken, Thread, User } from "@mrag/core";
 import { getCheckpointer } from "../src/graph/checkpointer.js";
 import { EMBEDDING_DIMENSIONS } from "@mrag/shared";
 import { TEXT_INDEX, VECTOR_INDEX } from "../src/services/retrieval.js";
@@ -42,7 +42,7 @@ const SEARCH_INDEXES: SearchIndex[] = [
 ];
 
 const conn = await connectDb();
-for (const model of [User, RefreshToken, DocumentModel, Chunk, Thread]) {
+for (const model of [User, RefreshToken, DocumentModel, Chunk, Thread, Feedback]) {
   await model.createCollection().catch(() => undefined); // exists already
   await model.syncIndexes();
   console.log(`✓ regular indexes: ${model.collection.collectionName}`);

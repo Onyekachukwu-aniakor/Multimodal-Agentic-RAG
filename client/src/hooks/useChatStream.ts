@@ -3,7 +3,7 @@ import type { ChatStep, Source, TranscriptMessage } from "@mrag/shared";
 import { toClientError, type ClientError } from "../lib/http/errors";
 import { streamChat } from "../lib/http/stream";
 
-export type ChatTurn = Pick<TranscriptMessage, "id" | "role" | "content"> & {
+export type ChatTurn = Pick<TranscriptMessage, "id" | "role" | "content" | "feedback"> & {
   sources?: Source[];
   /** The user stopped this answer before it finished. */
   stopped?: boolean;

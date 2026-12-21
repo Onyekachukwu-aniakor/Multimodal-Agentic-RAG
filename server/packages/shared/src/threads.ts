@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SourceSchema } from "./chat.js";
+import { FeedbackSchema } from "./feedback.js";
 
 /** Questions per conversation; after that, start a new one. */
 export const MAX_THREAD_TURNS = 25;
@@ -19,6 +20,8 @@ export const TranscriptMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string(),
   sources: z.array(SourceSchema).optional(),
+  /** The user's own rating of an assistant message (GET /threads/:id only). */
+  feedback: FeedbackSchema.optional(),
   createdAt: z.string(),
 });
 export type TranscriptMessage = z.infer<typeof TranscriptMessageSchema>;
