@@ -65,6 +65,8 @@ Workspace notes:
   - Streaming (`POST /chat/stream`, `http/sse.ts`):
     - Nodes emit `step`/`token` events via `config.writer` (`streamMode: ["custom", "values"]`). The route adds `sources` and `done`; `done.answer` is the final text with citation markers.
     - The stream opens only after the thread is acquired, so 404/409 stay JSON. A client disconnect aborts the run.
+    - On Vercel the disconnect arrives only because `server/apps/api/vercel.json` sets `supportsCancellation` on `src/index.ts`. Vercel may then stop the invocation, so both chat routes pass their run to `waitUntil` so cleanup finishes. Keep that for any long route.
+  - The answer check sees the last three transcript turns, so answers about the conversation itself pass.
   - Client: `streamChat()` shares `refreshSession()`/`endSession()` with Axios; `useChatStream` clears the draft on `search`/`retry` steps.
   - Tests mock `src/graph/llm.js` (graph.test.ts, with the real MongoDBSaver on mongodb-memory-server) or the graph builder (chat.test.ts). The client's `sendChat` (non-streaming) uses a 120 s Axios timeout.
 - Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.

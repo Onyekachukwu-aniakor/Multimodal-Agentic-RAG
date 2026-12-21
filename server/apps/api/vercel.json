@@ -2,5 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
   "installCommand": "cd ../../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../../.. && pnpm --filter \"@mrag/api^...\" build"
+  "buildCommand": "cd ../../.. && pnpm --filter \"@mrag/api^...\" build",
+  "functions": {
+    "src/index.ts": {
+      "supportsCancellation": true
+    }
+  }
 }

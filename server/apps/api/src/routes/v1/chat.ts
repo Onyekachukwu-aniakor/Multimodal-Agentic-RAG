@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 import { ChatRequestSchema, type ChatResponse } from "@mrag/shared";
 import { requireAuth } from "../../auth/middleware.js";
@@ -12,7 +13,10 @@ chatRouter.use(requireAuth, withDb);
 /** Non-streaming chat (Axios): the agent searches the user's documents and answers with citations. */
 chatRouter.post("/", async (req, res) => {
   const input = ChatRequestSchema.parse(req.body);
-  const body: ChatResponse = await runChat(req.auth!.userId, input);
+  // Not cancellable: if the client leaves, the run still finishes and the turn is saved (waitUntil, see below).
+  const run = runChat(req.auth!.userId, input);
+  waitUntil(run.catch(() => undefined));
+  const body: ChatResponse = await run;
   res.json(body);
 });
 
@@ -28,25 +32,33 @@ chatRouter.post("/stream", async (req, res) => {
     if (!res.writableEnded) abort.abort();
   });
 
-  try {
-    const result = await runChat(req.auth!.userId, input, {
-      signal: abort.signal,
-      onStart: () => sse.open(),
-      onEvent: (event) => sse.send(event),
-    });
-    sse.send({ type: "sources", data: { sources: result.sources } });
-    sse.send({ type: "done", data: { threadId: result.threadId, messageId: result.messageId, answer: result.answer } });
-  } catch (err) {
-    if (!sse.opened) throw err; // still a normal JSON error
-    if (!abort.signal.aborted) {
-      console.error("Chat stream failed", err);
-      const known = err instanceof AppError;
-      sse.send({
-        type: "error",
-        data: { code: known ? err.code : "INTERNAL_ERROR", message: known ? err.message : "Something went wrong" },
+  // On Vercel a client disconnect reaches the function only with `supportsCancellation` (vercel.json),
+  // and Vercel may then stop the invocation: waitUntil keeps it alive until runChat has unlocked the thread.
+  const run = streamRun();
+  waitUntil(run.catch(() => undefined));
+  await run;
+
+  async function streamRun() {
+    try {
+      const result = await runChat(req.auth!.userId, input, {
+        signal: abort.signal,
+        onStart: () => sse.open(),
+        onEvent: (event) => sse.send(event),
       });
+      sse.send({ type: "sources", data: { sources: result.sources } });
+      sse.send({ type: "done", data: { threadId: result.threadId, messageId: result.messageId, answer: result.answer } });
+    } catch (err) {
+      if (!sse.opened) throw err; // still a normal JSON error
+      if (!abort.signal.aborted) {
+        console.error("Chat stream failed", err);
+        const known = err instanceof AppError;
+        sse.send({
+          type: "error",
+          data: { code: known ? err.code : "INTERNAL_ERROR", message: known ? err.message : "Something went wrong" },
+        });
+      }
+    } finally {
+      if (sse.opened) sse.close(); // otherwise the error handler writes the JSON response
     }
-  } finally {
-    if (sse.opened) sse.close(); // otherwise the error handler writes the JSON response
   }
 });

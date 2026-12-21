@@ -3,7 +3,7 @@ import { Anthropic } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { BetaContentBlock, BetaMessageParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { z } from "zod";
-import type { Source } from "@mrag/shared";
+import type { Source, TranscriptMessage } from "@mrag/shared";
 import { AGENT_SYSTEM, CHECKER_SYSTEM, GRADER_SYSTEM, REWRITER_SYSTEM, SEARCH_TOOL } from "./prompts.js";
 
 export const AGENT_MODEL = "claude-sonnet-5-5";
@@ -101,14 +101,32 @@ export async function rewriteQuery(question: string, tried: string[]): Promise<s
 const CheckSchema = z.object({ grounded: z.boolean(), answers_question: z.boolean(), problem: z.string() });
 export type CheckVerdict = { ok: boolean; problem: string };
 
-/** Is the answer grounded in its cited sources, and does it answer the question? If the check can't run, the answer stands. */
-export async function checkAnswer(question: string, answer: string, sources: Source[]): Promise<CheckVerdict> {
+/** Earlier turns shown to the checker, so answers about the conversation and follow-up questions can be judged. */
+const CHECK_HISTORY_MESSAGES = 6;
+const CHECK_HISTORY_CHARS = 1000;
+
+/**
+ * Is the answer grounded in its cited sources (or the earlier conversation), and does it answer the question?
+ * If the check can't run, the answer stands.
+ */
+export async function checkAnswer(
+  question: string,
+  answer: string,
+  sources: Source[],
+  earlier: TranscriptMessage[] = [],
+): Promise<CheckVerdict> {
   const body = sources.length
     ? sources.map((s, i) => `<source n="${i + 1}" title="${esc(s.filename)}">\n${esc(s.text.slice(0, PASSAGE_CHARS))}\n</source>`).join("\n")
     : "(The answer cites no sources.)";
+  const recent = earlier.slice(-CHECK_HISTORY_MESSAGES);
+  const conversation = recent.length
+    ? `<earlier_conversation>\n${recent
+        .map((m) => `<${m.role}>${esc(m.content.slice(0, CHECK_HISTORY_CHARS))}</${m.role}>`)
+        .join("\n")}\n</earlier_conversation>\n`
+    : "";
   const out = await helper(
     CHECKER_SYSTEM,
-    `<question>${esc(question)}</question>\n<answer>\n${esc(answer)}\n</answer>\n<sources>\n${body}\n</sources>`,
+    `${conversation}<question>${esc(question)}</question>\n<answer>\n${esc(answer)}\n</answer>\n<sources>\n${body}\n</sources>`,
     CheckSchema,
   );
   if (!out) return { ok: true, problem: "" };

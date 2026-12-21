@@ -99,7 +99,7 @@ describe("agent graph", () => {
     const [result] = msgs[2]!.content as { type: string; tool_use_id: string; content: { type: string; title: string }[] }[];
     expect(result).toMatchObject({ type: "tool_result", tool_use_id: "t1" });
     expect(result!.content.map((b) => [b.type, b.title])).toEqual([["search_result", "turbine.pdf, page 1"]]);
-    expect(m.checkAnswer).toHaveBeenCalledWith("How much power?", "It produces 4.2 MW.[1]", out.sources);
+    expect(m.checkAnswer).toHaveBeenCalledWith("How much power?", "It produces 4.2 MW.[1]", out.sources, []);
   });
 
   it("rewrites the query when nothing relevant is found, and drops the modality filter", async () => {

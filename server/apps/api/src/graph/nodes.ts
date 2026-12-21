@@ -232,7 +232,7 @@ export async function checkNode(s: S, config?: Config): Promise<AgentUpdate> {
   if (!assembled.answer) return { answer: NO_RESULTS_ANSWER, sources: [] };
 
   const steps = stepUpdate(s, config, "check");
-  const verdict = await checkAnswer(s.question, assembled.answer, assembled.sources);
+  const verdict = await checkAnswer(s.question, assembled.answer, assembled.sources, s.transcript);
   if (verdict.ok) return { ...assembled, steps };
   if (s.answerRetries < MAX_ANSWER_RETRIES) {
     return {

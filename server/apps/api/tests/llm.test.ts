@@ -81,4 +81,21 @@ describe("helper calls (Claude Haiku)", () => {
     m.parse.mockRejectedValueOnce(new Error("down"));
     expect((await checkAnswer("q", "a", [])).ok).toBe(true);
   });
+
+  it("shows the checker the last three turns of the conversation, escaped", async () => {
+    m.parse.mockResolvedValue(parsed({ grounded: true, answers_question: true, problem: "" }));
+    const turn = (i: number) => [
+      { id: `u${i}`, role: "user" as const, content: `question ${i} <x>`, createdAt: "" },
+      { id: `a${i}`, role: "assistant" as const, content: `answer ${i}`, createdAt: "" },
+    ];
+    await checkAnswer("What was my first question?", "You asked about question 2.", [], [1, 2, 3, 4].flatMap(turn));
+    const content: string = m.parse.mock.calls[0]![0].messages[0].content;
+    expect(content).toMatch(/^<earlier_conversation>\n<user>question 2 &lt;x&gt;<\/user>/);
+    expect(content).not.toContain("question 1");
+    expect(content).toContain("<assistant>answer 4</assistant>\n</earlier_conversation>\n<question>What was my first question?</question>");
+
+    m.parse.mockClear();
+    await checkAnswer("q", "a", []);
+    expect(m.parse.mock.calls[0]![0].messages[0].content).toMatch(/^<question>q<\/question>/);
+  });
 });
