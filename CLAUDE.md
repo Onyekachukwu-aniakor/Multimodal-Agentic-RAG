@@ -12,6 +12,7 @@ Phase 1 complete (2026-12-20): auth backend + frontend (web at https://multimoda
 Phase 2 complete (2026-12-20): text/Markdown/DOCX/PDF upload → private Blob → Inngest ingestion → embedded chunks; Atlas indexes created; `$vectorSearch` tenant isolation checked. A minimal upload list sits on the home page (full library UI is Phase 6).
 Phase 3 complete (2026-12-20): `POST /chat` retrieves the user's top chunks and answers with Claude Sonnet 5.5 using `search_result` citations, returned as `[n]` markers plus the cited `sources[]`. Stateless (no thread history until Phase 5). A minimal question box sits on the home page.
 Phase 4 complete (2026-12-21): `POST /chat` runs a LangGraph agent. Sonnet 5.5 calls `search_knowledge`; Haiku 5.5 grades hits, rewrites queries that find nothing, and checks the final answer, with one regeneration on failure. Same request/response contract.
+Phase 5 complete (2026-12-21): conversations (`Thread` + LangGraph MongoDB checkpointer), `POST /chat/stream` (SSE), `/threads` endpoints, the fetch SSE reader (`client/src/lib/http/stream.ts`), and a streaming follow-up conversation in the home-page panel.
 
 The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
@@ -32,7 +33,7 @@ Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (gi
 - Single test: `pnpm --filter @mrag/api exec vitest run tests/auth.test.ts -t "rotates"` or `pnpm --filter @mrag/web exec vitest run src/lib/http/axios.test.ts`
 - API auth tests use `mongodb-memory-server` (MongoDB 7.0.24 by default, override with `MONGOMS_VERSION`).
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
-- `pnpm --filter @mrag/api delete-user <email>`: delete a user and their refresh tokens (cleanup after manual tests)
+- `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens and conversations (threads + checkpoints) for cleanup after manual tests. Delete their documents through the API first.
 - `pnpm --filter @mrag/api create-indexes`: creates/updates regular indexes plus the Atlas Vector Search (`chunk_vector`) and Atlas Search (`chunk_text`) indexes (Mongoose doesn't manage those). Safe to rerun; rerun after changing index definitions.
 - `pnpm --filter @mrag/api check:vector-search`: live check that `$vectorSearch` never returns another user's chunks (creates and removes two throwaway users)
 - Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running.
@@ -56,7 +57,16 @@ Workspace notes:
   - Citations: every `search_result` block sent to the agent is pushed to `state.results` in send order; `assembleAnswer()` maps `search_result_index` into it and emits `[n]` markers where `[n]` is `sources[n-1]`.
   - Scope: the request's `documentIds` limit every search; `effectiveScope()` intersects the tool's documentIds with it, and `retrieveContext(..., { documentIds: [] })` returns nothing (never an unfiltered search).
   - Limits: 4 searches and 2 rewrites per question, 1 answer retry, 8 agent turns. Haiku grading and the answer check fail open; the check guards grading.
-  - Tests mock `src/graph/llm.js` (graph.test.ts) or `runAgent` (chat.test.ts). The client's `sendChat` uses a 120 s Axios timeout.
+  - Threads (`services/chatRunner.ts`):
+    - `runChat()` checks ownership (404), takes the per-thread lock (`runningUntil`, 409) and the size limit (`MAX_THREAD_TURNS`, 409).
+    - It runs the graph from `Thread.checkpointId`, records the new checkpoint on success, and prunes all the thread's other checkpoints.
+    - LangGraph saves a checkpoint even for failed or aborted runs, sometimes late. Never load "the latest checkpoint": always pass the recorded `checkpoint_id` (runs and `getTranscript`).
+  - Graph state across runs: `messages`, `results` and `transcript` persist. `prepareNode` resets the per-run fields and repairs the history; `finishNode` appends to the transcript. Steps are replace-reduced (`[...s.steps, x]`), not appended.
+  - Streaming (`POST /chat/stream`, `http/sse.ts`):
+    - Nodes emit `step`/`token` events via `config.writer` (`streamMode: ["custom", "values"]`). The route adds `sources` and `done`; `done.answer` is the final text with citation markers.
+    - The stream opens only after the thread is acquired, so 404/409 stay JSON. A client disconnect aborts the run.
+  - Client: `streamChat()` shares `refreshSession()`/`endSession()` with Axios; `useChatStream` clears the draft on `search`/`retry` steps.
+  - Tests mock `src/graph/llm.js` (graph.test.ts, with the real MongoDBSaver on mongodb-memory-server) or the graph builder (chat.test.ts). The client's `sendChat` (non-streaming) uses a 120 s Axios timeout.
 - Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.
 
 ## Project structure (pnpm monorepo)

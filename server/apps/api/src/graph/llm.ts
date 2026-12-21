@@ -15,23 +15,31 @@ const anthropic = () => (client ??= new Anthropic());
 export type AgentMessage = BetaMessageParam;
 export type AgentTurn = { content: BetaContentBlock[]; stopReason: string | null };
 
+export type AgentCallOptions = { signal?: AbortSignal; onText?: (delta: string) => void };
+
 /**
- * One agent turn. The history is append-only (thinking blocks are tied to it), and the system
- * prompt and tools never change, so the prompt cache and preserved thinking stay valid.
+ * One agent turn, streamed so text can be forwarded as it's written. The history is append-only
+ * (thinking blocks are tied to it), and the system prompt and tools never change, so the prompt
+ * cache and preserved thinking stay valid.
  */
-export async function callAgent(messages: AgentMessage[]): Promise<AgentTurn> {
-  const res = await anthropic().beta.messages.create({
-    model: AGENT_MODEL,
-    max_tokens: 8000,
-    // On a policy decline, the API re-runs the request on the model's default fallback.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "low" },
-    cache_control: { type: "ephemeral" },
-    system: AGENT_SYSTEM,
-    tools: [SEARCH_TOOL],
-    messages,
-  });
+export async function callAgent(messages: AgentMessage[], opts: AgentCallOptions = {}): Promise<AgentTurn> {
+  const stream = anthropic().beta.messages.stream(
+    {
+      model: AGENT_MODEL,
+      max_tokens: 8000,
+      // On a policy decline, the API re-runs the request on the model's default fallback.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low" },
+      cache_control: { type: "ephemeral" },
+      system: AGENT_SYSTEM,
+      tools: [SEARCH_TOOL],
+      messages,
+    },
+    { signal: opts.signal },
+  );
+  if (opts.onText) stream.on("text", opts.onText);
+  const res = await stream.finalMessage();
   return { content: res.content, stopReason: res.stop_reason };
 }
 

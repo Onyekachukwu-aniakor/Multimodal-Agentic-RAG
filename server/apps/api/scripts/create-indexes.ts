@@ -3,7 +3,8 @@
 // - Atlas Vector Search index on chunks.embedding (Mongoose doesn't manage these)
 // - Atlas Search (full-text) index on chunks.text
 import "../src/loadEnv.js";
-import { Chunk, connectDb, disconnectDb, DocumentModel, RefreshToken, User } from "@mrag/core";
+import { Chunk, connectDb, disconnectDb, DocumentModel, RefreshToken, Thread, User } from "@mrag/core";
+import { getCheckpointer } from "../src/graph/checkpointer.js";
 import { EMBEDDING_DIMENSIONS } from "@mrag/shared";
 import { TEXT_INDEX, VECTOR_INDEX } from "../src/services/retrieval.js";
 
@@ -41,11 +42,15 @@ const SEARCH_INDEXES: SearchIndex[] = [
 ];
 
 const conn = await connectDb();
-for (const model of [User, RefreshToken, DocumentModel, Chunk]) {
+for (const model of [User, RefreshToken, DocumentModel, Chunk, Thread]) {
   await model.createCollection().catch(() => undefined); // exists already
   await model.syncIndexes();
   console.log(`✓ regular indexes: ${model.collection.collectionName}`);
 }
+
+// LangGraph checkpoint collections (MongoDBSaver.setup creates its lookup indexes).
+await (await getCheckpointer()).setup();
+console.log("✓ checkpoint indexes: checkpoints, checkpoint_writes");
 
 const chunks = conn.connection.db!.collection(Chunk.collection.collectionName);
 const existing = (await chunks.listSearchIndexes().toArray()) as Array<{ name: string; latestDefinition?: unknown }>;

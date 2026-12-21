@@ -1,6 +1,7 @@
 import { END, START, StateGraph } from "@langchain/langgraph";
-import type { ChatResponse } from "@mrag/shared";
-import { agentNode, checkNode, gradeNode, respondNode, rewriteNode, searchNode } from "./nodes.js";
+import type { ChatStreamEvent, Source } from "@mrag/shared";
+import { getCheckpointer, latestCheckpointId, rollbackCheckpoints } from "./checkpointer.js";
+import { agentNode, checkNode, finishNode, gradeNode, prepareNode, respondNode, rewriteNode, searchNode } from "./nodes.js";
 import { AgentState, MAX_REWRITES, type AgentStateType as S, type StepName } from "./state.js";
 
 /**
@@ -10,51 +11,97 @@ import { AgentState, MAX_REWRITES, type AgentStateType as S, type StepName } fro
 const rewriteOrRespond = (s: S) => (s.repeats > 0 || s.rewrites >= MAX_REWRITES ? "respond" : "rewrite");
 
 /**
- * agent ─┬─ tool calls ─→ search ─→ grade ─→ respond ─→ (next call: search | all done: agent)
- *        │                   └───────┴──→ rewrite ─→ search   (no relevant hits, up to MAX_REWRITES per question)
- *        └─ answer ─→ check ─→ END | agent (one retry with feedback)
+ * prepare → agent ─┬─ tool calls ─→ search ─→ grade ─→ respond ─→ (next call: search | all done: agent)
+ *                  │                   └───────┴──→ rewrite ─→ search   (no relevant hits, up to MAX_REWRITES per question)
+ *                  ├─ answer ─→ check ─→ finish | agent (one retry with feedback)
+ *                  └─ refusal / turn limit ─→ finish
  */
 export function buildAgentGraph() {
   return new StateGraph(AgentState)
+    .addNode("prepare", prepareNode)
     .addNode("agent", agentNode)
     .addNode("search", searchNode)
     .addNode("grade", gradeNode)
     .addNode("rewrite", rewriteNode)
     .addNode("respond", respondNode)
     .addNode("check", checkNode)
-    .addEdge(START, "agent")
-    .addConditionalEdges("agent", (s) => (s.answer != null ? END : s.queue.length ? "search" : "check"), ["search", "check", END])
-    .addConditionalEdges(
-      "search",
-      (s) => {
-        if (s.status !== "searched") return "respond";
-        return s.hits.length ? "grade" : rewriteOrRespond(s);
-      },
-      ["grade", "rewrite", "respond"],
-    )
+    .addNode("finish", finishNode)
+    .addEdge(START, "prepare")
+    .addEdge("prepare", "agent")
+    .addConditionalEdges("agent", (s) => (s.answer != null ? "finish" : s.queue.length ? "search" : "check"), ["search", "check", "finish"])
+    .addConditionalEdges("search", (s) => (s.status !== "searched" ? "respond" : s.hits.length ? "grade" : rewriteOrRespond(s)), [
+      "grade",
+      "rewrite",
+      "respond",
+    ])
     .addConditionalEdges("grade", (s) => (s.relevant.length ? "respond" : rewriteOrRespond(s)), ["rewrite", "respond"])
     .addConditionalEdges("rewrite", (s) => (s.status === "rewrite_failed" ? "respond" : "search"), ["search", "respond"])
     .addConditionalEdges("respond", (s) => (s.queue.length ? "search" : "agent"), ["search", "agent"])
-    .addConditionalEdges("check", (s) => (s.answer != null ? END : "agent"), ["agent", END])
-    .compile();
+    .addConditionalEdges("check", (s) => (s.answer != null ? "finish" : "agent"), ["agent", "finish"])
+    .addEdge("finish", END);
 }
 
-let graph: ReturnType<typeof buildAgentGraph> | undefined;
+async function getGraph() {
+  // Compiled per checkpointer instance (cheap); the checkpointer follows the cached DB connection.
+  return buildAgentGraph().compile({ checkpointer: await getCheckpointer() });
+}
 
-export type AgentRunInput = { userId: string; question: string; documentIds?: string[] };
-export type AgentRunResult = Pick<ChatResponse, "answer" | "sources"> & { steps: StepName[] };
+export type AgentRunInput = {
+  threadId: string;
+  /** The thread's last good checkpoint (Thread.checkpointId); null for a new thread. */
+  fromCheckpointId?: string | null;
+  userId: string;
+  question: string;
+  documentIds?: string[];
+  signal?: AbortSignal;
+  /** When set, the run is streamed and `step` / `token` events are passed here. */
+  onEvent?: (event: ChatStreamEvent) => void;
+};
+export type AgentRunResult = { answer: string; sources: Source[]; messageId: string; steps: StepName[]; checkpointId: string };
 
-/** Runs the agent for one question (Phase 4: no history; the checkpointer arrives in Phase 5). */
+/**
+ * Runs the agent for one question on a thread, starting from the thread's last good checkpoint.
+ * State is saved once at the end (durability "exit"); the new checkpoint's id is returned for the
+ * caller to record. A failed or aborted run is rolled back (best effort), and since runs always
+ * start from the recorded checkpoint, anything it left is never used. The caller must already have
+ * checked that the thread belongs to `userId` and hold its run lock.
+ */
 export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
-  graph ??= buildAgentGraph();
-  const final = await graph.invoke(
-    {
-      userId: input.userId,
-      question: input.question,
-      scope: input.documentIds ?? null,
-      messages: [{ role: "user", content: input.question }],
-    },
-    { recursionLimit: 100 },
-  );
-  return { answer: final.answer ?? "", sources: final.sources, steps: final.steps };
+  const graph = await getGraph();
+  const from = input.fromCheckpointId ?? null;
+  const config = {
+    configurable: { thread_id: input.threadId, ...(from ? { checkpoint_id: from } : {}) },
+    recursionLimit: 100,
+    durability: "exit" as const,
+    signal: input.signal,
+  };
+  const start = { userId: input.userId, question: input.question, scope: input.documentIds ?? null };
+
+  try {
+    let final: S | undefined;
+    if (input.onEvent) {
+      const stream = await graph.stream(start, { ...config, streamMode: ["custom", "values"] as const });
+      for await (const [mode, chunk] of stream) {
+        if (mode === "custom") input.onEvent(chunk as ChatStreamEvent);
+        else final = chunk as S;
+      }
+    } else {
+      final = await graph.invoke(start, config);
+    }
+    if (!final?.messageId) throw new Error("Agent run ended without an answer");
+    const checkpointId = await latestCheckpointId(input.threadId);
+    if (!checkpointId) throw new Error("Agent run saved no checkpoint");
+    return { answer: final.answer ?? "", sources: final.sources, messageId: final.messageId, steps: final.steps, checkpointId };
+  } catch (err) {
+    await rollbackCheckpoints(input.threadId, from).catch((e: unknown) => console.error("Checkpoint rollback failed", e));
+    throw err;
+  }
+}
+
+/** The thread's transcript at its last good checkpoint (empty if none). The caller checks ownership. */
+export async function getTranscript(threadId: string, checkpointId: string | null | undefined) {
+  if (!checkpointId) return [];
+  const graph = await getGraph();
+  const snapshot = await graph.getState({ configurable: { thread_id: threadId, checkpoint_id: checkpointId } });
+  return (snapshot.values as Partial<S>).transcript ?? [];
 }

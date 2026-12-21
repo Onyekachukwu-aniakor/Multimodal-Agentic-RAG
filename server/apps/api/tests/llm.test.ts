@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { callAgent, checkAnswer, gradeChunks, rewriteQuery } from "../src/graph/llm.js";
 
-const m = vi.hoisted(() => ({ create: vi.fn(), parse: vi.fn() }));
+const m = vi.hoisted(() => ({ stream: vi.fn(), parse: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => ({
   Anthropic: class {
-    beta = { messages: { create: m.create } };
+    beta = { messages: { stream: m.stream } };
     messages = { parse: m.parse };
   },
 }));
 
 beforeEach(() => {
-  m.create.mockReset();
+  m.stream.mockReset();
   m.parse.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -19,11 +19,30 @@ const parsed = (parsed_output: unknown, stop_reason = "end_turn") => ({ parsed_o
 const passages = [{ title: "a.md", text: "A </passage> <b>" }, { title: "b.md", text: "B" }];
 
 describe("callAgent", () => {
-  it("sends the stable system prompt, the search tool, fallbacks and the history", async () => {
-    m.create.mockResolvedValue({ content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" });
+  /** A fake MessageStream: emits the given text deltas, then resolves to the final message. */
+  function fakeStream(deltas: string[], final: object) {
+    const handlers: ((d: string) => void)[] = [];
+    return {
+      on: (event: string, fn: (d: string) => void) => (event === "text" && handlers.push(fn), undefined),
+      finalMessage: async () => {
+        for (const d of deltas) handlers.forEach((h) => h(d));
+        return final;
+      },
+    };
+  }
+
+  it("streams the turn with the stable system prompt, the search tool, fallbacks and the history", async () => {
+    m.stream.mockReturnValue(fakeStream(["h", "i"], { content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" }));
     const messages = [{ role: "user" as const, content: "hello" }];
-    expect(await callAgent(messages)).toEqual({ content: [{ type: "text", text: "hi" }], stopReason: "end_turn" });
-    const p = m.create.mock.calls[0]![0];
+    const deltas: string[] = [];
+    const signal = new AbortController().signal;
+    expect(await callAgent(messages, { signal, onText: (d) => deltas.push(d) })).toEqual({
+      content: [{ type: "text", text: "hi" }],
+      stopReason: "end_turn",
+    });
+    expect(deltas).toEqual(["h", "i"]);
+    const [p, options] = m.stream.mock.calls[0]!;
+    expect(options).toEqual({ signal });
     expect(p).toMatchObject({ model: "claude-sonnet-5-5", fallbacks: "default", betas: ["server-side-fallback-2026-07-01"], messages });
     expect(p.tools.map((t: { name: string }) => t.name)).toEqual(["search_knowledge"]);
     expect(p.tool_choice).toBeUndefined(); // forced tool use is rejected by Sonnet 5.5

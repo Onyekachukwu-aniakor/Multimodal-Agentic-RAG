@@ -20,6 +20,12 @@ export function setAuthFailureHandler(handler: () => void): void {
   onAuthFailure = handler;
 }
 
+/** The session can't be renewed: forget the token and sign the user out. Also used by stream.ts. */
+export function endSession(): void {
+  tokenStore.clear();
+  onAuthFailure();
+}
+
 /**
  * Exchanges the refresh cookie for a new access token.
  * Only ONE request runs at a time: every caller that arrives while it's in flight gets the
@@ -63,8 +69,7 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
     token = current && current !== sent ? current : (await refreshSession()).accessToken;
   } catch {
     // The refresh failed: the session is over.
-    tokenStore.clear();
-    onAuthFailure();
+    endSession();
     throw error;
   }
   config.headers.set("Authorization", `Bearer ${token}`);

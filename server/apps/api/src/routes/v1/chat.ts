@@ -1,22 +1,52 @@
-import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { ChatRequestSchema, type ChatResponse } from "@mrag/shared";
 import { requireAuth } from "../../auth/middleware.js";
-import { runAgent } from "../../graph/builder.js";
+import { AppError } from "../../http/errors.js";
+import { sseStream } from "../../http/sse.js";
 import { withDb } from "../../http/withDb.js";
+import { runChat } from "../../services/chatRunner.js";
 
 export const chatRouter = Router();
 chatRouter.use(requireAuth, withDb);
 
-/** Non-streaming chat: the agent searches the user's documents and answers with citations. */
+/** Non-streaming chat (Axios): the agent searches the user's documents and answers with citations. */
 chatRouter.post("/", async (req, res) => {
   const input = ChatRequestSchema.parse(req.body);
-  const { answer, sources } = await runAgent({
-    userId: req.auth!.userId,
-    question: input.message,
-    documentIds: input.documentIds,
-  });
-  // Stateless until Phase 5: the thread id is echoed or new.
-  const body: ChatResponse = { answer, sources, threadId: input.threadId ?? randomUUID() };
+  const body: ChatResponse = await runChat(req.auth!.userId, input);
   res.json(body);
+});
+
+/**
+ * Streaming chat (fetch + SSE). Validation, ownership and lock errors are normal JSON responses;
+ * once the stream is open, a failure is sent as an `error` event. A client disconnect aborts the run.
+ */
+chatRouter.post("/stream", async (req, res) => {
+  const input = ChatRequestSchema.parse(req.body);
+  const sse = sseStream(res);
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) abort.abort();
+  });
+
+  try {
+    const result = await runChat(req.auth!.userId, input, {
+      signal: abort.signal,
+      onStart: () => sse.open(),
+      onEvent: (event) => sse.send(event),
+    });
+    sse.send({ type: "sources", data: { sources: result.sources } });
+    sse.send({ type: "done", data: { threadId: result.threadId, messageId: result.messageId, answer: result.answer } });
+  } catch (err) {
+    if (!sse.opened) throw err; // still a normal JSON error
+    if (!abort.signal.aborted) {
+      console.error("Chat stream failed", err);
+      const known = err instanceof AppError;
+      sse.send({
+        type: "error",
+        data: { code: known ? err.code : "INTERNAL_ERROR", message: known ? err.message : "Something went wrong" },
+      });
+    }
+  } finally {
+    if (sse.opened) sse.close(); // otherwise the error handler writes the JSON response
+  }
 });

@@ -1,6 +1,6 @@
 import { Annotation } from "@langchain/langgraph";
 import type { BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { ChunkModality, Source } from "@mrag/shared";
+import type { ChatStep, ChunkModality, Source, TranscriptMessage } from "@mrag/shared";
 import type { ContextChunk } from "../services/chatService.js";
 import type { AgentMessage, AgentTurn } from "./llm.js";
 
@@ -10,7 +10,7 @@ export const MAX_REWRITES = 2; // query rewrites per question
 export const MAX_ANSWER_RETRIES = 1; // regenerations after a failed answer check
 export const MAX_AGENT_TURNS = 8; // hard stop for the agent loop
 
-export type StepName = "search" | "grade" | "rewrite" | "answer" | "check" | "retry";
+export type StepName = ChatStep;
 
 /** One search_knowledge call being worked on. */
 export type ToolCall = {
@@ -35,7 +35,7 @@ export const AgentState = Annotation.Root({
   /** The request's documentIds: a hard limit on every search. null = all documents. */
   scope: replace<string[] | null>(() => null),
 
-  /** Conversation with the agent, append-only (thinking blocks are tied to it). */
+  /** Conversation with the agent across the whole thread, append-only (thinking blocks are tied to it). */
   messages: replace<AgentMessage[]>(() => []),
   /** Every chunk sent to the agent as a search_result block, in order: citations index into this. */
   results: replace<ContextChunk[]>(() => []),
@@ -56,12 +56,18 @@ export const AgentState = Annotation.Root({
   /** The agent's last turn when it answered without calling a tool. */
   lastTurn: replace<AgentTurn | null>(() => null),
 
-  /** Step names in order, for logs and (Phase 5) SSE step events. */
-  steps: Annotation<StepName[]>({ reducer: (a, b) => a.concat(b), default: () => [] }),
+  /** This run's step names in order (also sent as SSE step events). */
+  steps: replace<StepName[]>(() => []),
+  startedAt: replace<string | null>(() => null),
 
   /** Set when the run is done. */
   answer: replace<string | null>(() => null),
   sources: replace<Source[]>(() => []),
+  /** The assistant transcript entry this run added. */
+  messageId: replace<string | null>(() => null),
+
+  /** What the user sees of the thread, kept across runs. */
+  transcript: replace<TranscriptMessage[]>(() => []),
 });
 
 export type AgentStateType = typeof AgentState.State;

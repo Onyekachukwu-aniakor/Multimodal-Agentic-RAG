@@ -172,6 +172,12 @@ Chunk         { _id, userId, documentId,
                 page?, startSec?, endSec?, metadata,
                 embedding: [Number] /* 1536 */, createdAt }
 
+Thread        { _id /* = LangGraph thread_id */, userId, title, turnCount, lastMessageAt,
+                checkpointId? /* last successful run's checkpoint */,
+                runningUntil? /* per-thread run lock */, createdAt }
+                // The conversation itself lives in the LangGraph checkpoint (MongoDBSaver,
+                // collections `checkpoints` / `checkpoint_writes`), including a display transcript.
+
 Feedback      { _id, userId, threadId, messageId, rating, comment, createdAt }
 ```
 
@@ -219,10 +225,10 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 | `DELETE` | `/api/v1/documents/:id` | Axios | Start deletion |
 | `GET` | `/api/v1/media/:chunkId` | Axios (blob) | Authenticated derived media |
 | `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players |
-| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId }` |
+| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId, messageId }` |
 | `POST` | `/api/v1/chat/stream` | **fetch** | SSE: tokens, steps, `sources`, `done` |
 | `GET` | `/api/v1/threads` | Axios | List threads |
-| `GET` | `/api/v1/threads/:id` | Axios | Thread history |
+| `GET` | `/api/v1/threads/:id` | Axios | Thread + its transcript (`messages[]`: user and assistant turns, with sources) |
 | `DELETE` | `/api/v1/threads/:id` | Axios | Delete a thread |
 | `POST` | `/api/v1/feedback` | Axios | Thumbs up/down |
 | `POST` | `/api/inngest` | Inngest | Job endpoint (API app + media worker) |
@@ -237,7 +243,9 @@ Source object:
 { chunkId, documentId, filename, modality, text, page?, startSec?, endSec?,
   thumbnailUrl?, mediaUrl?, score }
 ```
-SSE events: `step` `{ name }`, `token` `{ text }`, `sources` `{ sources[] }`, `done` `{ threadId, messageId }`, `error` `{ code, message }`.
+SSE events: `step` `{ name }`, `token` `{ text }`, `sources` `{ sources[] }`, `done` `{ threadId, messageId, answer }`, `error` `{ code, message }`.
+- `token` streams the agent's text as it's written. A `search` or `retry` step means that text wasn't the final answer: the client clears its draft.
+- `done.answer` is the final answer with its `[n]` citation markers (markers are added after generation, and a failed answer check can replace the text). The client shows it in place of the draft.
 
 ## 11. Project structure (pnpm monorepo)
 
@@ -336,6 +344,19 @@ VITE_API_BASE_URL=/api/v1
 6. **Phase 5, memory and streaming:**
    - MongoDB checkpointer, SSE endpoint, the `fetch` reader in `stream.ts`. Test on a Vercel preview.
    - Optionally try the Axios `fetch` adapter for streaming. Switch only if it passes the same tests.
+   - *As built:*
+     - **Threads:** a `Thread` document per conversation, and its `_id` is the LangGraph `thread_id`. A request with a `threadId` must own that thread (otherwise 404). Without one, a thread is created, titled with the first question; if that first run fails, the empty thread is deleted.
+     - **Run lock:** one run per thread at a time. `runningUntil` is set atomically (5-minute lease, longer than a function can run); a second request gets 409.
+     - **Checkpointer:** `MongoDBSaver` on Mongoose's `MongoClient`, run with `durability: "exit"` (one checkpoint per run). The `setup()` indexes are created by `create-indexes`.
+     - **Failed runs:** LangGraph still saves a checkpoint when a run fails or is aborted, and after an abort the save can land after the error reached us.
+       - So `Thread.checkpointId` records the last *successful* run's checkpoint. Each run starts from it (`checkpoint_id` in the config) and transcripts are read at it, so a stray checkpoint is never used.
+       - Failed runs are rolled back right away as a best effort. After each success, every checkpoint except the recorded one is pruned, strays included.
+     - **Graph state across turns:** the agent `messages`, the `results` that citations index into, and a display `transcript` (`{ id, role, content, sources?, createdAt }`) carry over. Per-run fields are reset by a `prepare` node, which also repairs a history a crashed run could leave invalid (a dangling `tool_use`, or a trailing `system` note). A `finish` node appends the user and assistant turns to the transcript.
+     - **Thread size:** at most 25 questions per thread (409, "start a new conversation"). This bounds context and checkpoint size (MongoDB's 16 MB document limit).
+     - **Streaming:** `POST /chat/stream` runs the same graph with `streamMode: ["custom", "values"]`. Nodes emit `step` and `token` events through `config.writer`, and the agent turn uses `messages.stream()`. There's a 15-second heartbeat comment, and a client disconnect aborts the run (nothing is saved).
+     - **Fallbacks:** after a mid-stream fallback, the thinking and `tool_use` blocks before the last `fallback` block are not echoed into history, per the API rules.
+     - **Client:** `lib/http/stream.ts` reads SSE with `fetch` and the shared `tokenStore`; on a 401 it runs the same single-flight `refreshSession()` as Axios, then retries once. The Axios `fetch` adapter was not adopted.
+     - **Thread endpoints:** `GET/DELETE /threads/:id` and `GET /threads`. Deleting removes the checkpoints too.
 7. **Phase 6, frontend:** chat, library, upload progress, text and PDF source cards (Axios + TanStack Query).
 8. **Phase 7, images:** ingestion, `search_by_image`, image blocks in Claude's context, image source cards (blob URLs from Axios).
 9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
