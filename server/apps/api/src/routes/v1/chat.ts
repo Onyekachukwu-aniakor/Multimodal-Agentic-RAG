@@ -32,8 +32,8 @@ chatRouter.post("/stream", async (req, res) => {
     if (!res.writableEnded) abort.abort();
   });
 
-  // On Vercel a client disconnect reaches the function only with `supportsCancellation` (vercel.json),
-  // and Vercel may then stop the invocation: waitUntil keeps it alive until runChat has unlocked the thread.
+  // On Vercel the disconnect was not seen here in testing, even with `supportsCancellation` (vercel.json): the run
+  // finishes and is saved. If Vercel does cancel, it may stop the invocation; waitUntil keeps it alive for cleanup.
   const run = streamRun();
   waitUntil(run.catch(() => undefined));
   await run;
