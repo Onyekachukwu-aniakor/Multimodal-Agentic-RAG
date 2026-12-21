@@ -24,7 +24,10 @@ const noSession = http.post("*/api/v1/auth/refresh", () =>
   HttpResponse.json({ error: { code: "UNAUTHORIZED", message: "No active session" } }, { status: 401 }),
 );
 const meOk = http.get("*/api/v1/auth/me", () => HttpResponse.json({ user: testUser }));
-const noDocuments = http.get("*/api/v1/documents", () => HttpResponse.json({ documents: [] }));
+const noDocuments = [
+  http.get("*/api/v1/documents", () => HttpResponse.json({ documents: [] })),
+  http.get("*/api/v1/threads", () => HttpResponse.json({ threads: [] })),
+];
 
 describe("login flow", () => {
   it("sends signed-out visitors to the login page", async () => {
@@ -59,7 +62,7 @@ describe("login flow", () => {
     server.use(
       noSession,
       meOk,
-      noDocuments,
+      ...noDocuments,
       http.post("*/api/v1/auth/login", () => HttpResponse.json({ accessToken: "tok", user: testUser })),
     );
     renderAt("/login");
@@ -70,7 +73,7 @@ describe("login flow", () => {
   });
 
   it("restores an existing session on load", async () => {
-    server.use(meOk, noDocuments, http.post("*/api/v1/auth/refresh", () => HttpResponse.json({ accessToken: "tok", user: testUser })));
+    server.use(meOk, ...noDocuments, http.post("*/api/v1/auth/refresh", () => HttpResponse.json({ accessToken: "tok", user: testUser })));
     renderAt("/");
     expect(await screen.findByRole("heading", { name: /Hi Alice/ })).toBeInTheDocument();
   });

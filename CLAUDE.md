@@ -13,6 +13,7 @@ Phase 2 complete (2026-12-20): text/Markdown/DOCX/PDF upload → private Blob �
 Phase 3 complete (2026-12-20): `POST /chat` retrieves the user's top chunks and answers with Claude Sonnet 5.5 using `search_result` citations, returned as `[n]` markers plus the cited `sources[]`. Stateless (no thread history until Phase 5). A minimal question box sits on the home page.
 Phase 4 complete (2026-12-21): `POST /chat` runs a LangGraph agent. Sonnet 5.5 calls `search_knowledge`; Haiku 5.5 grades hits, rewrites queries that find nothing, and checks the final answer, with one regeneration on failure. Same request/response contract.
 Phase 5 complete (2026-12-21): conversations (`Thread` + LangGraph MongoDB checkpointer), `POST /chat/stream` (SSE), `/threads` endpoints, the fetch SSE reader (`client/src/lib/http/stream.ts`), and a streaming follow-up conversation in the home-page panel.
+Phase 6 complete (2026-12-21): the frontend. Chat page with a conversation sidebar, clickable citations and source cards (PDF sources open at their page), document scope picker and Stop; Library with multi-file upload progress, processing progress, filters and delete; a document page.
 
 The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
@@ -68,6 +69,8 @@ Workspace notes:
     - On Vercel a disconnect does not reach Express (tested 2026-12-21, even with `supportsCancellation` in `server/apps/api/vercel.json`): the run finishes and the turn is saved. Both chat routes pass their run to `waitUntil` so cleanup would still finish if Vercel cancels. See PLAN.md Phase 5.
   - The answer check sees the last three transcript turns, so answers about the conversation itself pass.
   - Client: `streamChat()` shares `refreshSession()`/`endSession()` with Axios; `useChatStream` clears the draft on `search`/`retry` steps.
+- Frontend (Phase 6): pages in `client/src/pages` (`ChatPage`, `LibraryPage`, `DocumentDetailPage`) inside `components/AppShell.tsx`. Query keys live with their hooks (`documentKeys`, `threadKeys`). A new conversation's first answer seeds the thread and list caches before navigating to `/chat/:threadId`. PDF files open through `useOpenDocument()` (Axios blob, then `blob:…#page=n` in a tab opened at click time). No shadcn/ui: small components in `components/ui`.
+- Client tests: `src/test/render.tsx` renders the whole app at a URL, signed in, with a `location` probe. In Vitest, `beforeEach(() => mock.mockReset())` returns the mock and Vitest calls it as a cleanup hook: use a block body.
   - Tests mock `src/graph/llm.js` (graph.test.ts, with the real MongoDBSaver on mongodb-memory-server) or the graph builder (chat.test.ts). The client's `sendChat` (non-streaming) uses a 120 s Axios timeout.
 - Auth: access JWT (HS256, `jose`) in memory via `tokenStore`; refresh token is opaque, stored as an HMAC hash, cookie `mrag_rt` on path `/api/v1/auth`. Logout revokes the whole token family.
 

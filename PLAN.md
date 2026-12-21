@@ -92,7 +92,7 @@ user message (text and/or image)
 |---|---|
 | Build | Vite, static deploy on Vercel |
 | Styling | Tailwind v4 via `@tailwindcss/vite`; CSS-first config (`@import "tailwindcss";` + `@theme`), no `tailwind.config.js` |
-| Components | shadcn/ui |
+| Components | Small Tailwind components in `components/ui` (Button, ConfirmButton, TextField). shadcn/ui was not adopted: the app needs few primitives so far; revisit if that grows. |
 | Routing | React Router |
 | HTTP client | Axios for all REST calls (see section 5) |
 | Chat streaming | `fetch` + ReadableStream, for `POST /chat/stream` only |
@@ -359,6 +359,15 @@ VITE_API_BASE_URL=/api/v1
      - **Client:** `lib/http/stream.ts` reads SSE with `fetch` and the shared `tokenStore`; on a 401 it runs the same single-flight `refreshSession()` as Axios, then retries once. The Axios `fetch` adapter was not adopted.
      - **Thread endpoints:** `GET/DELETE /threads/:id` and `GET /threads`. Deleting removes the checkpoints too.
 7. **Phase 6, frontend:** chat, library, upload progress, text and PDF source cards (Axios + TanStack Query).
+   - *As built:*
+     - **Routes:** `/chat` (new conversation), `/chat/:threadId`, `/library`, `/library/:documentId`; everything else goes to `/chat`. Signed-in pages share `AppShell` (top bar: Chat, Library, account, log out). Logging out clears the TanStack Query cache.
+     - **Chat:** a sidebar lists conversations (`GET /threads`) with New chat and delete (inline confirm). A conversation loads its transcript (`GET /threads/:id`) and continues over the stream. The first answer of a new conversation seeds the thread's query cache and the sidebar list, then moves to `/chat/:threadId` without a reload.
+     - **Composer:** Enter sends, Shift+Enter adds a line, Stop aborts the stream (shown as "You stopped this answer"; on Vercel the server still finishes and saves it, see Phase 5). A picker limits the search to chosen ready documents (`documentIds`); `/chat?doc=<id>` starts with one. At 25 questions the box is disabled with a link to a new conversation.
+     - **Citations and source cards:** `[n]` markers become buttons that highlight and scroll to source card n (markers with no matching source stay text). A card shows the file, page and an expandable excerpt. PDF sources (`pdf_page`, or any source with a page) open the original at that page: Axios fetches `/documents/:id/file` as a blob, then a tab opened at click time (so popup blockers allow it) loads `blob:…#page=n`. Every card links to its document page.
+     - **Library:** drag-and-drop or pick several files; they upload one at a time with a progress bar (Vercel Blob `onUploadProgress`), and unsupported types are rejected before upload. The list polls every 2 s while anything is processing and shows the stage (Reading, Indexing) with a progress bar; filter by type and search by name; delete with an inline confirm.
+     - **Document page:** details (size, pages, passages indexed, date), live progress, Open file, Ask about this document, delete.
+     - **Tests:** MSW page tests drive the whole app (`test/render.tsx`). The UI was also driven end to end in Edge (playwright-core, a scratch script) against local dev servers with real Claude, Gemini and Atlas.
+     - Feedback (thumbs up/down) is not built yet: it needs the `POST /feedback` route as well.
 8. **Phase 7, images:** ingestion, `search_by_image`, image blocks in Claude's context, image source cards (blob URLs from Axios).
 9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
 10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.

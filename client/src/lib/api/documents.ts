@@ -15,6 +15,11 @@ export async function getDocument(id: string, signal?: AbortSignal): Promise<Doc
   return DocumentResponseSchema.parse((await api.get(`/documents/${id}`, { signal })).data).document;
 }
 
+/** The original file, through the authenticated endpoint (blob URLs never reach the browser). */
+export async function getDocumentFile(id: string, signal?: AbortSignal): Promise<Blob> {
+  return (await api.get<Blob>(`/documents/${id}/file`, { responseType: "blob", signal, timeout: 120_000 })).data;
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   await api.delete(`/documents/${id}`);
 }
