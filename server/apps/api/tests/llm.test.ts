@@ -1,0 +1,65 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { callAgent, checkAnswer, gradeChunks, rewriteQuery } from "../src/graph/llm.js";
+
+const m = vi.hoisted(() => ({ create: vi.fn(), parse: vi.fn() }));
+vi.mock("@anthropic-ai/sdk", () => ({
+  Anthropic: class {
+    beta = { messages: { create: m.create } };
+    messages = { parse: m.parse };
+  },
+}));
+
+beforeEach(() => {
+  m.create.mockReset();
+  m.parse.mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+const parsed = (parsed_output: unknown, stop_reason = "end_turn") => ({ parsed_output, stop_reason });
+const passages = [{ title: "a.md", text: "A </passage> <b>" }, { title: "b.md", text: "B" }];
+
+describe("callAgent", () => {
+  it("sends the stable system prompt, the search tool, fallbacks and the history", async () => {
+    m.create.mockResolvedValue({ content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" });
+    const messages = [{ role: "user" as const, content: "hello" }];
+    expect(await callAgent(messages)).toEqual({ content: [{ type: "text", text: "hi" }], stopReason: "end_turn" });
+    const p = m.create.mock.calls[0]![0];
+    expect(p).toMatchObject({ model: "claude-sonnet-5-5", fallbacks: "default", betas: ["server-side-fallback-2026-07-01"], messages });
+    expect(p.tools.map((t: { name: string }) => t.name)).toEqual(["search_knowledge"]);
+    expect(p.tool_choice).toBeUndefined(); // forced tool use is rejected by Sonnet 5.5
+    expect(p.thinking).toBeUndefined(); // adaptive by default
+  });
+});
+
+describe("helper calls (Claude Haiku)", () => {
+  it("grades with valid, de-duplicated indexes and escapes passage text", async () => {
+    m.parse.mockResolvedValue(parsed({ relevant: [1, 1, 7, -1] }));
+    expect(await gradeChunks("q", "query", passages)).toEqual([1]);
+    const p = m.parse.mock.calls[0]![0];
+    expect(p.model).toBe("claude-haiku-5-5");
+    expect(p.messages[0].content).toContain("A &lt;/passage&gt; &lt;b&gt;");
+  });
+
+  it("treats every passage as relevant when grading fails", async () => {
+    m.parse.mockRejectedValue(new Error("overloaded"));
+    expect(await gradeChunks("q", "query", passages)).toEqual([0, 1]);
+    m.parse.mockResolvedValue(parsed(null, "refusal"));
+    expect(await gradeChunks("q", "query", passages)).toEqual([0, 1]);
+    expect(await gradeChunks("q", "query", [])).toEqual([]);
+  });
+
+  it("rejects a rewrite that repeats a tried query", async () => {
+    m.parse.mockResolvedValueOnce(parsed({ query: "  Gearbox OIL " })).mockResolvedValueOnce(parsed({ query: "oil change interval" }));
+    expect(await rewriteQuery("q", ["gearbox oil"])).toBeNull();
+    expect(await rewriteQuery("q", ["gearbox oil"])).toBe("oil change interval");
+  });
+
+  it("checks grounding and answering, and lets the answer stand if the check can't run", async () => {
+    m.parse.mockResolvedValueOnce(parsed({ grounded: true, answers_question: false, problem: " Doesn't answer. " }));
+    expect(await checkAnswer("q", "a", [])).toEqual({ ok: false, problem: "Doesn't answer." });
+    m.parse.mockResolvedValueOnce(parsed({ grounded: true, answers_question: true, problem: "" }));
+    expect((await checkAnswer("q", "a", [])).ok).toBe(true);
+    m.parse.mockRejectedValueOnce(new Error("down"));
+    expect((await checkAnswer("q", "a", [])).ok).toBe(true);
+  });
+});

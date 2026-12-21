@@ -61,7 +61,7 @@ user message (text and/or image)
 | API | Express, exported as a Vercel function |
 | Validation | Zod (shared package) |
 | Orchestration | `@langchain/langgraph` + `@langchain/core` |
-| Answer LLM | `@langchain/anthropic`: Claude Sonnet 5.5 |
+| Answer LLM | Claude Sonnet 5.5 via `@anthropic-ai/sdk`, called from the LangGraph nodes. Not `@langchain/anthropic`: the agent needs `search_result` citations inside tool results, server-side `fallbacks`, `effort`, mid-conversation `system` messages, and thinking blocks echoed back unchanged (append-only history). |
 | Helper LLM | Claude Haiku 5.5: grading, captions |
 | Transcription | A Gemini Flash-class model via `@google/genai` |
 | Embeddings | `gemini-embedding-2`, 1536 dims |
@@ -321,6 +321,18 @@ VITE_API_BASE_URL=/api/v1
      - Phase 3 is stateless: there is no history yet, and `threadId` is returned (echoed, or a new UUID) only so the contract is stable. Stored threads and the ownership check arrive with the checkpointer in Phase 5.
      - `documentIds?` limits the search to some documents. `images?` arrives in Phase 7.
 5. **Phase 4, agentic behaviour:** tools, grading, query rewriting, answer check.
+   - *As built:*
+     - A LangGraph `StateGraph` in `apps/api/src/graph/`: `agent → (search → grade → rewrite?)* → agent → check → done`.
+     - **Agent:** Claude Sonnet 5.5 with one tool, `search_knowledge(query, modalities?, documentIds?)` (strict schema). It answers greetings directly and searches for everything else. `search_by_image` arrives in Phase 7.
+     - **Scope:** the request's `documentIds` are a hard limit. The tool's `documentIds` can only narrow it, and an empty intersection searches nothing.
+     - **Grading:** Claude Haiku 5.5 grades each new hit against the query, using structured output. Chunks already shown to the agent are not sent again.
+     - **Rewriting:** with no new relevant hits, Haiku rewrites the query (and drops any modality filter). At most 2 rewrites per question. There is no rewrite when the search also matched chunks the agent already has; the tool result says they were already returned.
+     - **Limits:** at most 4 searches per question and 8 agent turns. Past the search limit, the tool result tells the agent to answer with what it has.
+     - **Tool results:** relevant chunks go back as `search_result` blocks with citations. `[n]` markers use the order of every `search_result` block sent in the conversation.
+     - **Answer check:** Haiku checks that the answer is grounded in its cited sources and answers the question (or clearly says it isn't in the documents). On failure, the failed answer turn is dropped and the agent regenerates once, with the problem given in a mid-conversation `system` message. A second failure returns a fixed "couldn't find a reliable answer" reply.
+     - History is append-only apart from dropping that trailing failed answer, so thinking blocks stay valid.
+     - Effort: agent `low`, Haiku `low`, to be tuned in Phase 9.
+     - `POST /chat` keeps its Phase 3 contract. The graph records step names (`search`, `grade`, `rewrite`, `answer`, `check`, `retry`) for the Phase 5 SSE `step` events.
 6. **Phase 5, memory and streaming:**
    - MongoDB checkpointer, SSE endpoint, the `fetch` reader in `stream.ts`. Test on a Vercel preview.
    - Optionally try the Axios `fetch` adapter for streaming. Switch only if it passes the same tests.
