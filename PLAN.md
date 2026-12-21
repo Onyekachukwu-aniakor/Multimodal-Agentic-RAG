@@ -96,6 +96,7 @@ user message (text and/or image)
 | Routing | React Router |
 | HTTP client | Axios for all REST calls (see section 5) |
 | Chat streaming | `fetch` + ReadableStream, for `POST /chat/stream` only |
+| Answer rendering | `react-markdown` + `remark-gfm` (GitHub-flavoured Markdown; raw HTML is not rendered). A small remark plugin turns `[n]` in text nodes into citation buttons, so markers in code stay literal. Adds ~50 kB gzipped; lazy-load if bundle size matters. |
 | Server state | TanStack Query with Axios-based query and mutation functions |
 | Uploads | `@vercel/blob/client` `upload()` (token from an Axios call), `onUploadProgress` |
 | Multimodal input | Paste/attach image in the chat box; optional voice note |

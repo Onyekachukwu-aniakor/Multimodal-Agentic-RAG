@@ -5,6 +5,7 @@ import { MAX_THREAD_TURNS } from "@mrag/shared";
 import { useChatStream, type ChatTurn, type SendResult } from "../../hooks/useChatStream";
 import { threadKeys } from "../../hooks/useThreads";
 import { Composer } from "./Composer";
+import { AnswerMarkdown } from "./Markdown";
 import { MessageBubble } from "./MessageBubble";
 import { StepIndicator } from "./StepIndicator";
 
@@ -57,7 +58,7 @@ export function ChatWindow({
               ))}
               {chat.pending && (
                 <li className="space-y-2">
-                  {chat.draft && <p className="whitespace-pre-wrap text-sm leading-6 text-slate-500">{chat.draft}</p>}
+                  {chat.draft && <AnswerMarkdown text={chat.draft} className="text-sm leading-6 text-slate-500" />}
                   <StepIndicator step={chat.step} />
                 </li>
               )}
