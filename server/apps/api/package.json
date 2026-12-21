@@ -24,6 +24,7 @@
     "@langchain/textsplitters": "^1.0.2",
     "@mrag/core": "workspace:*",
     "@mrag/shared": "workspace:*",
+    "@napi-rs/canvas": "^1.2.1",
     "@node-rs/argon2": "^2.2.2",
     "@vercel/blob": "^3.0.0",
     "@vercel/functions": "^4.0.6",
@@ -35,6 +36,7 @@
     "mammoth": "^1.13.1",
     "mongoose": "^9.13.6",
     "pdf-lib": "^1.17.1",
+    "sharp": "^0.35.6",
     "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },

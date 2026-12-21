@@ -4,16 +4,37 @@ import { CHUNK_MODALITIES } from "./constants.js";
 export const CHAT_MESSAGE_MAX = 4000;
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid id");
 
+/** Images attached to one chat message. */
+export const MAX_CHAT_IMAGES = 3;
+/** Largest attached image, decoded. The client downsizes first; 3 of these stay under Vercel's 4.5 MB body limit. */
+export const CHAT_IMAGE_MAX_BYTES = 1_000_000;
+export const CHAT_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+/** An image attached to a question, sent inline as base64 (no data: prefix). */
+export const ChatImageSchema = z.object({
+  mediaType: z.enum(CHAT_IMAGE_TYPES),
+  data: z
+    .string()
+    .max(Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4, "Image is too large")
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Invalid image data"),
+});
+export type ChatImage = z.infer<typeof ChatImageSchema>;
+
 export const ChatRequestSchema = z.object({
   message: z.string().trim().min(1, "Type a question").max(CHAT_MESSAGE_MAX, `At most ${CHAT_MESSAGE_MAX} characters`),
   /** Continue this conversation (must be the caller's). Omit to start a new one. */
   threadId: objectId.optional(),
   /** Search only these documents. */
   documentIds: z.array(objectId).max(50).optional(),
+  /** Images the question is about; the agent can look at them and search with them. */
+  images: z.array(ChatImageSchema).max(MAX_CHAT_IMAGES, `At most ${MAX_CHAT_IMAGES} images`).optional(),
 });
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
-/** A chunk the answer cites. Marker `[n]` in the answer refers to `sources[n - 1]`. */
+/**
+ * A chunk the answer cites. Marker `[n]` in the answer refers to `sources[n - 1]`.
+ * `thumbnailUrl` / `mediaUrl` are API paths (relative to /api/v1, fetched with auth), never blob URLs.
+ */
 export const SourceSchema = z.object({
   chunkId: z.string(),
   documentId: z.string(),

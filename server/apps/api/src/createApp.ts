@@ -13,6 +13,8 @@ export function configureApp(app: Express): Express {
   // Inngest calls this over HTTP; requests are verified with INNGEST_SIGNING_KEY.
   app.use("/api/inngest", express.json({ limit: "10mb" }), serve({ client: inngest, functions }));
 
+  // Chat requests can carry up to 3 attached images (base64); Vercel caps request bodies at 4.5 MB anyway.
+  app.use("/api/v1/chat", express.json({ limit: "4500kb" }));
   app.use("/api/v1", express.json({ limit: "1mb" }), cookieParser(), v1Router);
 
   app.use(notFound);

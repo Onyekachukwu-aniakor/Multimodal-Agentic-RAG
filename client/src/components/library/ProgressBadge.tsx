@@ -11,6 +11,7 @@ const STATUS: Record<DocumentDto["status"], { label: string; style: string }> = 
 /** Ingestion stages (Document.progress.stage, set in server/apps/api/src/jobs/ingest.ts) in plain words. */
 const STAGE: Record<string, string> = {
   parsing: "Reading",
+  rendering: "Preparing pages",
   embedding: "Indexing",
 };
 

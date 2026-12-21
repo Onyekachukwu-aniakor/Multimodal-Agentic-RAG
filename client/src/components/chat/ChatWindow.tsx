@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import { MAX_THREAD_TURNS } from "@mrag/shared";
 import { useChatStream, type ChatTurn, type SendResult } from "../../hooks/useChatStream";
+import type { PendingImage } from "../../lib/images";
 import { threadKeys } from "../../hooks/useThreads";
 import { Composer } from "./Composer";
 import { AnswerMarkdown } from "./Markdown";
@@ -38,8 +39,8 @@ export function ChatWindow({
     bottom.current?.scrollIntoView?.({ block: "end" });
   }, [chat.turns.length, chat.draft, chat.pending]);
 
-  async function send(question: string) {
-    const result = await chat.send(question, { documentIds: scope });
+  async function send(question: string, images: PendingImage[]) {
+    const result = await chat.send(question, { documentIds: scope, images });
     void qc.invalidateQueries({ queryKey: threadKeys.list });
     if (chat.threadId) void qc.invalidateQueries({ queryKey: threadKeys.detail(chat.threadId) });
     if (result && !chat.threadId) onThreadCreated?.(result, question);
@@ -86,10 +87,10 @@ export function ChatWindow({
           <Composer
             pending={chat.pending}
             disabled={full}
-            placeholder={chat.turns.length ? "Ask a follow-up…" : "Ask a question about your documents…"}
+            placeholder={chat.turns.length ? "Ask a follow-up…" : "Ask about your documents, or paste an image…"}
             scope={scope}
             onScopeChange={onScopeChange}
-            onSend={(q) => void send(q)}
+            onSend={(q, images) => void send(q, images)}
             onStop={chat.stop}
           />
         </div>

@@ -10,6 +10,8 @@ const threadSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     title: { type: String, required: true },
     turnCount: { type: Number, default: 0 },
+    /** Images attached to questions so far (limited per thread). */
+    imageCount: { type: Number, default: 0 },
     lastMessageAt: { type: Date, default: () => new Date() },
     /**
      * The checkpoint of the last successful run. Runs start from it and reads use it, so a checkpoint

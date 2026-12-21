@@ -4,6 +4,7 @@ import { chatRouter } from "./chat.js";
 import { documentsRouter } from "./documents.js";
 import { feedbackRouter } from "./feedback.js";
 import { healthRouter } from "./health.js";
+import { mediaRouter } from "./media.js";
 import { threadsRouter } from "./threads.js";
 import { uploadsRouter } from "./uploads.js";
 
@@ -13,6 +14,7 @@ v1Router.use("/auth", authRouter);
 // Everything below requires a signed-in user (requireAuth inside each router).
 v1Router.use("/uploads", uploadsRouter);
 v1Router.use("/documents", documentsRouter);
+v1Router.use("/media", mediaRouter);
 v1Router.use("/chat", chatRouter);
 v1Router.use("/threads", threadsRouter);
 v1Router.use("/feedback", feedbackRouter);

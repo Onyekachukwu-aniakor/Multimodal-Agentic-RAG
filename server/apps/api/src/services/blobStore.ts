@@ -1,4 +1,4 @@
-import { del, get, list, put } from "@vercel/blob";
+import { copy, del, get, list, put } from "@vercel/blob";
 
 /** All files are private: the browser only ever sees them through authenticated API routes. */
 const ACCESS = "private" as const;
@@ -7,6 +7,11 @@ const ACCESS = "private" as const;
 export const uploadPrefix = (userId: string) => `users/${userId}/uploads/`;
 /** Where files derived from a document (e.g. single-page PDFs) go. */
 export const derivedPrefix = (userId: string, documentId: string) => `users/${userId}/docs/${documentId}/`;
+/**
+ * Where a conversation's images go: images attached to questions, and copies of the result images
+ * shown to the agent (so its history stays readable after a document is deleted).
+ */
+export const threadPrefix = (userId: string, threadId: string) => `users/${userId}/threads/${threadId}/`;
 
 export async function readBlob(pathnameOrUrl: string): Promise<Buffer> {
   const res = await get(pathnameOrUrl, { access: ACCESS });
@@ -17,6 +22,11 @@ export async function readBlob(pathnameOrUrl: string): Promise<Buffer> {
 /** Opens a blob as a stream (for proxying downloads). Null if it doesn't exist. */
 export async function openBlob(pathnameOrUrl: string) {
   return get(pathnameOrUrl, { access: ACCESS });
+}
+
+/** Copies a blob inside the store (no download). */
+export async function copyBlob(fromPathnameOrUrl: string, toPathname: string, contentType: string) {
+  return copy(fromPathnameOrUrl, toPathname, { access: ACCESS, contentType, addRandomSuffix: false, allowOverwrite: true });
 }
 
 export async function writeBlob(pathname: string, body: Buffer, contentType: string) {

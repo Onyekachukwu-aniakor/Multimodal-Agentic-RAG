@@ -15,8 +15,11 @@ const chunkSchema = new Schema(
     index: { type: Number, required: true },
     // Empty only briefly: pages without extractable text get a caption before embedding.
     text: { type: String, default: "" },
-    /** Private Blob pathname of derived media (e.g. a single-page PDF). */
+    /** Private Blob pathname of derived media: the single-page PDF of a page, the normalised image of an image. */
     mediaUrl: { type: String },
+    /** Private Blob pathname of the JPEG Claude sees: the normalised image, or the rendered PDF page. */
+    imageUrl: { type: String },
+    /** Private Blob pathname of a small WebP preview (images and rendered PDF pages). */
     thumbnailUrl: { type: String },
     keyframeUrls: { type: [String], default: undefined },
     page: { type: Number },

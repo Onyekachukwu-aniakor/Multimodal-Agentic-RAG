@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { Router } from "express";
-import { resolveUploadType, UploadTokenRequestSchema, type UploadTokenResponse } from "@mrag/shared";
+import { resolveUploadType, SUPPORTED_UPLOAD_EXTENSIONS, UploadTokenRequestSchema, type UploadTokenResponse } from "@mrag/shared";
 import { requireAuth } from "../../auth/middleware.js";
 import { maxUploadBytes } from "../../config.js";
 import { AppError } from "../../http/errors.js";
@@ -26,7 +26,7 @@ uploadsRouter.post("/token", async (req, res) => {
   const type = resolveUploadType(input.filename, input.contentType);
   if (!type) {
     throw new AppError("VALIDATION_ERROR", "This file type isn't supported yet", {
-      filename: ["Supported now: .txt, .md, .docx, .pdf"],
+      filename: [`Supported now: ${SUPPORTED_UPLOAD_EXTENSIONS.join(", ")}`],
     });
   }
   const max = maxUploadBytes();

@@ -14,7 +14,8 @@ import { objectIdParam } from "../../http/params.js";
 import { withDb } from "../../http/withDb.js";
 import { inngest } from "../../jobs/client.js";
 import { DELETE_REQUESTED, INGEST_REQUESTED } from "../../jobs/events.js";
-import { openBlob, uploadPrefix } from "../../services/blobStore.js";
+import { sendBlob } from "../../http/sendBlob.js";
+import { uploadPrefix } from "../../services/blobStore.js";
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth, withDb);
@@ -87,20 +88,7 @@ documentsRouter.get("/:id", async (req, res) => {
 /** The original file, streamed through the API after an ownership check (blob URLs stay private). */
 documentsRouter.get("/:id/file", async (req, res) => {
   const doc = await findOwned(req.auth!.userId, req.params.id);
-  const blob = await openBlob(doc.blobPathname);
-  if (!blob?.stream) throw new AppError("NOT_FOUND", "File not found");
-  res.setHeader("Content-Type", doc.mimeType);
-  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(doc.filename)}`);
-  res.setHeader("Cache-Control", "private, no-store");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  if (doc.sizeBytes) res.setHeader("Content-Length", String(doc.sizeBytes));
-  const reader = blob.stream.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    res.write(value);
-  }
-  res.end();
+  await sendBlob(res, doc.blobPathname, { contentType: doc.mimeType, filename: doc.filename, sizeBytes: doc.sizeBytes });
 });
 
 /** Marks the document as deleting (hidden at once) and removes everything in the background. */

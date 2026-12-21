@@ -1,5 +1,5 @@
 import { Annotation } from "@langchain/langgraph";
-import type { BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import type { BetaContentBlockParam, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { ChatStep, ChunkModality, Source, TranscriptMessage } from "@mrag/shared";
 import type { ContextChunk } from "../services/chatService.js";
 import type { AgentMessage, AgentTurn } from "./llm.js";
@@ -9,14 +9,22 @@ export const MAX_SEARCHES = 4; // search_knowledge calls per question
 export const MAX_REWRITES = 2; // query rewrites per question
 export const MAX_ANSWER_RETRIES = 1; // regenerations after a failed answer check
 export const MAX_AGENT_TURNS = 8; // hard stop for the agent loop
+export const MAX_RESULT_IMAGES = 3; // pictures sent with one search's results
+export const MAX_CONTEXT_IMAGES = 40; // pictures in a conversation's history (attachments + results); then results go text-only
 
 export type StepName = ChatStep;
 
-/** One search_knowledge call being worked on. */
+/** An image attached to a question, stored under the thread's blob prefix. */
+export type Attachment = { id: string; pathname: string; label?: string };
+
+/** One search_knowledge or search_by_image call being worked on. */
 export type ToolCall = {
   id: string;
-  /** The query being searched now (the agent's, or a rewrite). */
+  kind: "text" | "image";
+  /** The query being searched now (the agent's, or a rewrite). For an image search, a description of it. */
   query: string;
+  /** search_by_image: an attachment label (image_1) or a chunk id. */
+  image?: string;
   modalities?: ChunkModality[];
   documentIds?: string[];
   /** Earlier queries for this call (the agent's, then rewrites). */
@@ -31,7 +39,12 @@ const replace = <T>(fallback: () => T) => Annotation<T>({ reducer: (_old: T, nex
 
 export const AgentState = Annotation.Root({
   userId: Annotation<string>,
+  threadId: Annotation<string>,
   question: Annotation<string>,
+  /** Images attached to this question (run input; always passed, [] when none). */
+  newImages: replace<Attachment[]>(() => []),
+  /** Every image attached in the thread, labelled image_1, image_2, ... Kept across runs. */
+  attachments: replace<Attachment[]>(() => []),
   /** The request's documentIds: a hard limit on every search. null = all documents. */
   scope: replace<string[] | null>(() => null),
 
@@ -43,6 +56,11 @@ export const AgentState = Annotation.Root({
   /** search_knowledge calls from the last agent turn still to answer, and the results so far. */
   queue: replace<ToolCall[]>(() => []),
   toolResults: replace<BetaToolResultBlockParam[]>(() => []),
+  /**
+   * Pictures of this turn's image and page results, sent after the tool results in the same user turn
+   * (a tool result holding search_result blocks can't also hold images), each labelled with its result's source.
+   */
+  pictures: replace<BetaContentBlockParam[]>(() => []),
   /** The current call's new hits, the relevant ones among them, and how it went. */
   hits: replace<ContextChunk[]>(() => []),
   repeats: replace<number>(() => 0),

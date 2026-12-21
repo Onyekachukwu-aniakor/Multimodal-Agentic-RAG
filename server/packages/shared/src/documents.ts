@@ -39,12 +39,15 @@ export const DocumentListQuerySchema = z.object({
   status: DocumentStatus.optional(),
 });
 
-/** File types accepted so far (Phase 2: text and PDF). Images, audio and video come later. */
+/** File types accepted so far: text, PDF and images (Phase 7). Audio and video come later. */
 const UPLOAD_TYPES: Record<string, { kind: DocumentKind; ext: string[] }> = {
   "text/plain": { kind: "text", ext: [".txt"] },
   "text/markdown": { kind: "text", ext: [".md", ".markdown"] },
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": { kind: "text", ext: [".docx"] },
   "application/pdf": { kind: "pdf", ext: [".pdf"] },
+  "image/png": { kind: "image", ext: [".png"] },
+  "image/jpeg": { kind: "image", ext: [".jpg", ".jpeg"] },
+  "image/webp": { kind: "image", ext: [".webp"] },
 };
 export const SUPPORTED_UPLOAD_MIME_TYPES = Object.keys(UPLOAD_TYPES);
 export const SUPPORTED_UPLOAD_EXTENSIONS = Object.values(UPLOAD_TYPES).flatMap((t) => t.ext);

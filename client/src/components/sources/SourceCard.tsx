@@ -1,15 +1,20 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Source } from "@mrag/shared";
+import { AuthedImage } from "../media/AuthedImage";
+import { Lightbox } from "../ui/Lightbox";
 
 const EXCERPT_CHARS = 280;
 
 /** PDF page chunks, and text chunks taken from a PDF page, open the original PDF at that page. */
 export const isPdfSource = (s: Source) => s.modality === "pdf_page" || s.page != null;
 
+export const isImageSource = (s: Source) => s.modality === "image";
+
 /**
- * A cited passage: its number in the answer, where it comes from, and an excerpt.
- * Text sources link to their document; PDF sources open the original at the page.
+ * A cited passage: its number in the answer, where it comes from, and an excerpt (for an image,
+ * its description). Images and rendered PDF pages show a thumbnail: an image opens full size,
+ * a page opens the original PDF at that page. Every card links to its document.
  */
 export function SourceCard({
   source,
@@ -27,9 +32,13 @@ export function SourceCard({
   opening: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [viewing, setViewing] = useState(false);
   const text = source.text.replace(/\s+/g, " ").trim();
   const long = text.length > EXCERPT_CHARS;
   const pdf = isPdfSource(source);
+  const image = isImageSource(source);
+  const label = source.page != null ? `${source.filename}, page ${source.page}` : source.filename;
+  const openThumbnail = () => (image ? setViewing(true) : onOpen(source.documentId, source.page));
 
   return (
     <li
@@ -40,11 +49,22 @@ export function SourceCard({
         <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded bg-slate-100 text-xs font-semibold text-slate-600">
           {n}
         </span>
+        {source.thumbnailUrl && (
+          <button
+            type="button"
+            onClick={openThumbnail}
+            aria-label={image ? `View image ${source.filename}` : `Open ${label}`}
+            className="shrink-0 overflow-hidden rounded-lg border border-slate-200 hover:border-brand-500"
+          >
+            <AuthedImage path={source.thumbnailUrl} alt={`Preview of ${label}`} className="block h-20 w-20 object-cover" />
+          </button>
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="truncate font-medium text-slate-800">{source.filename}</span>
             {source.page != null && <span className="text-xs text-slate-500">Page {source.page}</span>}
             {source.modality === "pdf_page" && <span className="text-xs text-slate-400">PDF page</span>}
+            {image && <span className="text-xs text-slate-400">Image</span>}
           </div>
           <p className="mt-1 text-slate-600">
             {long && !expanded ? `${text.slice(0, EXCERPT_CHARS)}…` : text}
@@ -55,6 +75,11 @@ export function SourceCard({
             )}
           </p>
           <div className="mt-2 flex gap-3 text-xs font-medium">
+            {image && source.mediaUrl ? (
+              <button type="button" className="text-brand-600 hover:underline" onClick={() => setViewing(true)}>
+                View image
+              </button>
+            ) : null}
             {pdf ? (
               <button
                 type="button"
@@ -71,6 +96,11 @@ export function SourceCard({
           </div>
         </div>
       </div>
+      {viewing && (
+        <Lightbox label={source.filename} onClose={() => setViewing(false)}>
+          <AuthedImage path={source.mediaUrl ?? source.thumbnailUrl!} alt={source.filename} className="min-h-40 min-w-40" />
+        </Lightbox>
+      )}
     </li>
   );
 }

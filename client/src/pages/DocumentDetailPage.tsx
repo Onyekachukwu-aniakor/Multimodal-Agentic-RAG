@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from "react-router";
 import { ProgressBadge } from "../components/library/ProgressBadge";
+import { AuthedImage } from "../components/media/AuthedImage";
 import { Button } from "../components/ui/Button";
 import { ConfirmButton } from "../components/ui/ConfirmButton";
 import { useDeleteDocument, useDocument, useOpenDocument } from "../hooks/useDocuments";
@@ -56,6 +57,12 @@ export function DocumentDetailPage() {
               </p>
             )}
 
+            {doc.data.kind === "image" && (
+              <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                <AuthedImage path={`/documents/${doc.data.id}/file`} alt={doc.data.filename} className="mx-auto block max-h-96 min-h-40 w-full object-contain" />
+              </section>
+            )}
+
             <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold">Status</h2>
               <div className="mt-2 max-w-sm">
@@ -66,7 +73,9 @@ export function DocumentDetailPage() {
               <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
                 <Detail label="Size" value={formatBytes(doc.data.sizeBytes)} />
                 {doc.data.pageCount != null && <Detail label="Pages" value={String(doc.data.pageCount)} />}
-                <Detail label="Passages indexed" value={doc.data.status === "ready" ? String(doc.data.chunkCount) : "—"} />
+                {doc.data.kind !== "image" && (
+                  <Detail label="Passages indexed" value={doc.data.status === "ready" ? String(doc.data.chunkCount) : "—"} />
+                )}
                 <Detail label="Uploaded" value={formatDate(doc.data.createdAt)} />
               </dl>
             </section>

@@ -1,9 +1,10 @@
 import { NonRetriableError } from "inngest";
 import { Chunk, connectDb, DocumentModel, embedMany, type EmbedInput } from "@mrag/core";
+import { prepareImage, renderPdfPages } from "../ingest/image.js";
 import { extractPageTexts, splitPdfPages } from "../ingest/pdf.js";
 import { extractText, splitText } from "../ingest/text.js";
 import { derivedPrefix, readBlob, writeBlob } from "../services/blobStore.js";
-import { captionPdfPage } from "../services/captions.js";
+import { captionImage, captionPdfPage } from "../services/captions.js";
 import { inngest } from "./client.js";
 import { DocumentEventData, INGEST_REQUESTED } from "./events.js";
 
@@ -14,15 +15,21 @@ const MEDIA_BATCH = 6;
 const MIN_PAGE_TEXT = 40;
 /** Pages with more text than this also get text chunks, so long pages stay findable passage by passage. */
 const TEXT_HEAVY_PAGE = 3_000;
+/** PDF pages rendered to images per step (about 0.3 s a page). */
+const RENDER_BATCH = 10;
 
 type NewChunk = {
-  modality: "text" | "pdf_page";
+  modality: "text" | "pdf_page" | "image";
   index: number;
   text: string;
   page?: number;
   mediaUrl?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
   metadata?: Record<string, unknown>;
 };
+
+const pageName = (page: number) => String(page).padStart(4, "0");
 
 async function setProgress(documentId: string, stage: string, done: number, total: number, extra: Record<string, unknown> = {}) {
   await DocumentModel.updateOne({ _id: documentId }, { $set: { progress: { stage, done, total }, ...extra } });
@@ -56,7 +63,7 @@ export const ingestDocument = inngest.createFunction(
     const prepared = await step.run("parse-and-chunk", async () => {
       await connectDb();
       const doc = await DocumentModel.findOne({ _id: documentId, userId });
-      if (!doc || doc.status === "deleting") return { skip: true, total: 0, captions: 0 };
+      if (!doc || doc.status === "deleting") return { skip: true, total: 0, captions: 0, pages: 0 };
       await DocumentModel.updateOne({ _id: documentId }, { $set: { status: "processing", progress: { stage: "parsing", done: 0, total: 0 } }, $unset: { error: 1 } });
       await Chunk.deleteMany({ documentId }); // idempotent on retry
 
@@ -86,6 +93,28 @@ export const ingestDocument = inngest.createFunction(
             for (const part of await splitText(text)) chunks.push({ modality: "text", index: chunks.length, page, text: part });
           }
         }
+      } else if (doc.kind === "image") {
+        // One chunk: the normalised image (what Claude and the embedder see) and a thumbnail. The caption comes next.
+        const prefix = derivedPrefix(userId, documentId);
+        let image;
+        try {
+          image = await prepareImage(data);
+        } catch {
+          throw new NonRetriableError("This image couldn't be read");
+        }
+        await Promise.all([
+          writeBlob(`${prefix}image.jpg`, image.view, "image/jpeg"),
+          writeBlob(`${prefix}thumb.webp`, image.thumbnail, "image/webp"),
+        ]);
+        chunks.push({
+          modality: "image",
+          index: 0,
+          text: "",
+          mediaUrl: `${prefix}image.jpg`,
+          imageUrl: `${prefix}image.jpg`,
+          thumbnailUrl: `${prefix}thumb.webp`,
+          metadata: { needsCaption: true, width: image.width, height: image.height },
+        });
       } else if (doc.kind === "text") {
         for (const part of await splitText(await extractText(data, doc.mimeType))) {
           chunks.push({ modality: "text", index: chunks.length, text: part });
@@ -96,26 +125,66 @@ export const ingestDocument = inngest.createFunction(
 
       if (chunks.length === 0) throw new NonRetriableError("No text could be extracted from this file");
       await Chunk.insertMany(chunks.map((c) => ({ ...c, userId, documentId })));
-      await setProgress(documentId, "embedding", 0, chunks.length, pageCount ? { pageCount } : {});
-      return { skip: false, total: chunks.length, captions: chunks.filter((c) => c.metadata?.needsCaption).length };
+      await setProgress(documentId, pageCount ? "rendering" : "embedding", 0, pageCount ?? chunks.length, pageCount ? { pageCount } : {});
+      return {
+        skip: false,
+        total: chunks.length,
+        captions: chunks.filter((c) => c.metadata?.needsCaption).length,
+        pages: pageCount ?? 0,
+      };
     });
     if (prepared.skip) return { skipped: true };
 
-    // 2. Pages without extractable text (scans, slides) get a caption so every chunk has a text version.
+    // 2. PDF pages become images (what Claude sees of a page, and UI thumbnails). Best effort: a page that
+    //    can't be rendered stays text-only, and if a whole batch fails the rest is skipped.
+    for (let first = 1; first <= prepared.pages; first += RENDER_BATCH) {
+      const { ok } = await step.run(`render-pages-${first}`, async () => {
+        await connectDb();
+        const pages = Array.from({ length: Math.min(RENDER_BATCH, prepared.pages - first + 1) }, (_, i) => first + i);
+        try {
+          const doc = await DocumentModel.findOne({ _id: documentId, userId }, { blobPathname: 1 });
+          if (!doc) return { ok: false };
+          const rendered = await renderPdfPages(await readBlob(doc.blobPathname), pages);
+          const prefix = derivedPrefix(userId, documentId);
+          let ok = false;
+          for (const [page, image] of rendered) {
+            if (!image) continue;
+            ok = true;
+            const imageUrl = `${prefix}pages/${pageName(page)}.jpg`;
+            const thumbnailUrl = `${prefix}thumbs/${pageName(page)}.webp`;
+            await Promise.all([writeBlob(imageUrl, image.view, "image/jpeg"), writeBlob(thumbnailUrl, image.thumbnail, "image/webp")]);
+            await Chunk.updateOne({ documentId, modality: "pdf_page", page }, { $set: { imageUrl, thumbnailUrl } });
+          }
+          await setProgress(documentId, "rendering", pages.at(-1)!, prepared.pages);
+          return { ok };
+        } catch (err) {
+          console.error("Rendering PDF pages failed", err);
+          return { ok: false };
+        }
+      });
+      if (!ok) break;
+    }
+
+    if (prepared.pages) await step.run("start-embedding", () => connectDb().then(() => setProgress(documentId, "embedding", 0, prepared.total)));
+
+    // 3. Images, and pages without extractable text (scans, slides), get a caption so every chunk has a text version.
     if (prepared.captions > 0) {
       await step.run("caption-pages", async () => {
         await connectDb();
-        const pages = await Chunk.find({ documentId, "metadata.needsCaption": true });
-        for (const c of pages) {
-          const caption = await captionPdfPage(await readBlob(c.mediaUrl!));
-          const text = [c.text, caption].filter(Boolean).join("\n\n") || `Page ${c.page}`;
+        const doc = await DocumentModel.findOne({ _id: documentId }, { filename: 1 }).lean();
+        const pending = await Chunk.find({ documentId, "metadata.needsCaption": true });
+        for (const c of pending) {
+          const media = await readBlob(c.mediaUrl!);
+          const caption = c.modality === "image" ? await captionImage(media) : await captionPdfPage(media);
+          const fallback = c.modality === "image" ? `Image: ${doc?.filename ?? "untitled"}` : `Page ${c.page}`;
+          const text = [c.text, caption].filter(Boolean).join("\n\n") || fallback;
           await Chunk.updateOne({ _id: c._id }, { $set: { text, "metadata.needsCaption": false, "metadata.captioned": Boolean(caption) } });
         }
-        return { captioned: pages.length };
+        return { captioned: pending.length };
       });
     }
 
-    // 3. Embed in small batches, one step each (each fits easily inside a function time limit).
+    // 4. Embed in small batches, one step each (each fits easily inside a function time limit).
     for (let batch = 0; ; batch++) {
       const { remaining } = await step.run(`embed-batch-${batch}`, async () => {
         await connectDb();
@@ -126,7 +195,11 @@ export const ingestDocument = inngest.createFunction(
         const items = next.slice(0, limit);
         const inputs: EmbedInput[] = await Promise.all(
           items.map(async (c): Promise<EmbedInput> =>
-            c.modality === "pdf_page" && c.mediaUrl ? { data: await readBlob(c.mediaUrl), mimeType: "application/pdf" } : { text: c.text },
+            c.modality === "pdf_page" && c.mediaUrl
+              ? { data: await readBlob(c.mediaUrl), mimeType: "application/pdf" }
+              : c.modality === "image" && c.imageUrl
+                ? { data: await readBlob(c.imageUrl), mimeType: "image/jpeg" }
+                : { text: c.text },
           ),
         );
         const vectors = await embedMany(inputs);
@@ -140,7 +213,7 @@ export const ingestDocument = inngest.createFunction(
       if (remaining === 0) break;
     }
 
-    // 4. Done.
+    // 5. Done.
     await step.run("finalize", async () => {
       await connectDb();
       const chunkCount = await Chunk.countDocuments({ documentId });

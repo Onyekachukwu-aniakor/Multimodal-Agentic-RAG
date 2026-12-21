@@ -2,13 +2,15 @@ import { END, START, StateGraph } from "@langchain/langgraph";
 import type { ChatStreamEvent, Source } from "@mrag/shared";
 import { getCheckpointer, latestCheckpointId, rollbackCheckpoints } from "./checkpointer.js";
 import { agentNode, checkNode, finishNode, gradeNode, prepareNode, respondNode, rewriteNode, searchNode } from "./nodes.js";
-import { AgentState, MAX_REWRITES, type AgentStateType as S, type StepName } from "./state.js";
+import { AgentState, MAX_REWRITES, type AgentStateType as S, type Attachment, type StepName } from "./state.js";
 
 /**
  * No new relevant hits. If the search also matched chunks the agent already has, say so (it has
  * candidates; rewriting would waste time). Otherwise rewrite while the question's budget lasts.
+ * An image search has no words to rewrite.
  */
-const rewriteOrRespond = (s: S) => (s.repeats > 0 || s.rewrites >= MAX_REWRITES ? "respond" : "rewrite");
+const rewriteOrRespond = (s: S) =>
+  s.queue[0]?.kind === "image" || s.repeats > 0 || s.rewrites >= MAX_REWRITES ? "respond" : "rewrite";
 
 /**
  * prepare → agent ─┬─ tool calls ─→ search ─→ grade ─→ respond ─→ (next call: search | all done: agent)
@@ -53,6 +55,8 @@ export type AgentRunInput = {
   userId: string;
   question: string;
   documentIds?: string[];
+  /** Images attached to this question, already stored under the thread's prefix. */
+  images?: Attachment[];
   signal?: AbortSignal;
   /** When set, the run is streamed and `step` / `token` events are passed here. */
   onEvent?: (event: ChatStreamEvent) => void;
@@ -75,7 +79,14 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
     durability: "exit" as const,
     signal: input.signal,
   };
-  const start = { userId: input.userId, question: input.question, scope: input.documentIds ?? null };
+  // Every per-run input is passed each time (also when empty): a value left out would carry over from the checkpoint.
+  const start = {
+    userId: input.userId,
+    threadId: input.threadId,
+    question: input.question,
+    scope: input.documentIds ?? null,
+    newImages: input.images ?? [],
+  };
 
   try {
     let final: S | undefined;

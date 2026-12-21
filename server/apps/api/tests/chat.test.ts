@@ -1,8 +1,9 @@
 import { Types } from "mongoose";
+import sharp from "sharp";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Thread } from "@mrag/core";
-import { ChatResponseSchema, MAX_THREAD_TURNS, ThreadDetailResponseSchema, ThreadListResponseSchema } from "@mrag/shared";
+import { ChatResponseSchema, MAX_THREAD_IMAGES, MAX_THREAD_TURNS, ThreadDetailResponseSchema, ThreadListResponseSchema } from "@mrag/shared";
 import { signAccessToken } from "../src/auth/tokens.js";
 import { createApp } from "../src/createApp.js";
 import { assembleAnswer, splitParagraphs, type ContextChunk } from "../src/services/chatService.js";
@@ -12,6 +13,15 @@ import { startTestDb } from "./helpers/db.js";
 // threads (ownership, lock, limits) and SSE framing.
 const g = vi.hoisted(() => ({ runAgent: vi.fn(), getTranscript: vi.fn() }));
 vi.mock("../src/graph/builder.js", () => g);
+// Vercel Blob is mocked: attachments are written and served without network calls.
+const blob = vi.hoisted(() => ({
+  put: vi.fn(async () => ({})),
+  get: vi.fn(),
+  del: vi.fn(async () => undefined),
+  list: vi.fn(async () => ({ blobs: [] as { url: string }[], hasMore: false })),
+  copy: vi.fn(),
+}));
+vi.mock("@vercel/blob", () => blob);
 
 const app = createApp();
 let stop: () => Promise<void>;
@@ -28,8 +38,13 @@ afterAll(async () => stop?.());
 beforeEach(async () => {
   g.runAgent.mockReset().mockResolvedValue(agentResult);
   g.getTranscript.mockReset().mockResolvedValue([]);
+  for (const fn of Object.values(blob)) fn.mockClear();
   await Thread.deleteMany({});
 });
+
+/** A small real PNG, base64, as the browser would attach it. */
+const pngBase64 = async () =>
+  (await sharp({ create: { width: 40, height: 30, channels: 4, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer()).toString("base64");
 
 const chat = async (userId: string, body: object) => request(app).post("/api/v1/chat").set("Authorization", await auth(userId)).send(body);
 const makeThread = (userId: string, extra: object = {}) => Thread.create({ userId, title: "Earlier", ...extra });
@@ -117,6 +132,38 @@ describe("POST /chat", () => {
     expect(res.body.error.message).toMatch(/Start a new one/);
   });
 
+  it("stores attached images under the thread as JPEGs, passes them to the agent and counts them", async () => {
+    const res = await chat(alice, { message: "What is this?", images: [{ mediaType: "image/png", data: await pngBase64() }] });
+    expect(res.status).toBe(200);
+    const threadId = res.body.threadId as string;
+    const [{ images }] = g.runAgent.mock.calls[0]! as [{ images: { id: string; pathname: string }[] }];
+    expect(images).toHaveLength(1);
+    expect(images[0]!.pathname).toBe(`users/${alice}/threads/${threadId}/attachments/${images[0]!.id}.jpg`);
+    const [path, body, opts] = blob.put.mock.calls[0]! as unknown as [string, Buffer, { access: string; contentType: string }];
+    expect(path).toBe(images[0]!.pathname);
+    expect((await sharp(body).metadata()).format).toBe("jpeg");
+    expect(opts).toMatchObject({ access: "private", contentType: "image/jpeg" });
+    expect((await Thread.findById(threadId).lean())!.imageCount).toBe(1);
+  });
+
+  it("rejects unreadable images and too many images before taking a thread", async () => {
+    const bad = await chat(alice, { message: "q", images: [{ mediaType: "image/png", data: "AAAA" }] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.message).toMatch(/couldn't be read/);
+    const png = await pngBase64();
+    const many = await chat(alice, { message: "q", images: Array.from({ length: 4 }, () => ({ mediaType: "image/png", data: png })) });
+    expect(many.status).toBe(400);
+    expect(await Thread.countDocuments({})).toBe(0);
+    expect(g.runAgent).not.toHaveBeenCalled();
+
+    const full = await makeThread(alice, { turnCount: 1, imageCount: MAX_THREAD_IMAGES });
+    const res = await chat(alice, { message: "q", threadId: full._id.toString(), images: [{ mediaType: "image/png", data: png }] });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/images/);
+    // Without images, the same thread still takes questions.
+    expect((await chat(alice, { message: "q", threadId: full._id.toString() })).status).toBe(200);
+  });
+
   it("cleans up after a failed run: a new thread is removed, an existing one unlocked", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     g.runAgent.mockRejectedValue(new Error("model down"));
@@ -198,8 +245,23 @@ describe("threads", () => {
     expect((await request(app).delete(`/api/v1/threads/${t._id}`).set("Authorization", await auth(alice))).status).toBe(204);
     expect(await Thread.exists({ _id: t._id })).toBeNull();
 
+    expect(blob.list).toHaveBeenCalledWith(expect.objectContaining({ prefix: `users/${alice}/threads/${t._id}/` }));
+
     const busy = await makeThread(alice, { runningUntil: new Date(Date.now() + 60_000) });
     expect((await request(app).delete(`/api/v1/threads/${busy._id}`).set("Authorization", await auth(alice))).status).toBe(409);
+  });
+
+  it("serves an attached image only to the thread's owner", async () => {
+    const t = await makeThread(alice);
+    const imageId = crypto.randomUUID();
+    blob.get.mockResolvedValue({ statusCode: 200, stream: new Response("jpeg-bytes").body, blob: { size: 10 } });
+    const res = await request(app).get(`/api/v1/threads/${t._id}/images/${imageId}`).set("Authorization", await auth(alice));
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/jpeg");
+    expect(res.headers["cache-control"]).toMatch(/^private/);
+    expect(blob.get).toHaveBeenCalledWith(`users/${alice}/threads/${t._id}/attachments/${imageId}.jpg`, { access: "private" });
+    expect((await request(app).get(`/api/v1/threads/${t._id}/images/${imageId}`).set("Authorization", await auth(bob))).status).toBe(404);
+    expect((await request(app).get(`/api/v1/threads/${t._id}/images/..%2Fx`).set("Authorization", await auth(alice))).status).toBe(404);
   });
 });
 

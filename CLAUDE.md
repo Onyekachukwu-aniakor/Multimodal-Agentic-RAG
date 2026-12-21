@@ -13,6 +13,7 @@ Phase 2 complete (2026-12-20): text/Markdown/DOCX/PDF upload → private Blob �
 Phase 3 complete (2026-12-20): `POST /chat` retrieves the user's top chunks and answers with Claude Sonnet 5.5 using `search_result` citations, returned as `[n]` markers plus the cited `sources[]`. Stateless (no thread history until Phase 5). A minimal question box sits on the home page.
 Phase 4 complete (2026-12-21): `POST /chat` runs a LangGraph agent. Sonnet 5.5 calls `search_knowledge`; Haiku 5.5 grades hits, rewrites queries that find nothing, and checks the final answer, with one regeneration on failure. Same request/response contract.
 Phase 5 complete (2026-12-21): conversations (`Thread` + LangGraph MongoDB checkpointer), `POST /chat/stream` (SSE), `/threads` endpoints, the fetch SSE reader (`client/src/lib/http/stream.ts`), and a streaming follow-up conversation in the home-page panel.
+Phase 7 complete (2026-12-21): images. PNG/JPEG/WebP upload (normalised, captioned by Haiku, embedded), PDF pages rendered to images and thumbnails, `search_by_image`, pictures of image and page results in Claude's context, images attached to questions, thumbnails and a lightbox in source cards. This is the MVP line.
 Phase 6 complete (2026-12-21): the frontend. Chat page with a conversation sidebar, clickable citations and source cards (PDF sources open at their page), document scope picker and Stop; Library with multi-file upload progress, processing progress, filters and delete; a document page.
 
 The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
@@ -34,7 +35,7 @@ Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (gi
 - Single test: `pnpm --filter @mrag/api exec vitest run tests/auth.test.ts -t "rotates"` or `pnpm --filter @mrag/web exec vitest run src/lib/http/axios.test.ts`
 - API auth tests use `mongodb-memory-server` (MongoDB 7.0.24 by default, override with `MONGOMS_VERSION`).
 - Smoke tests (real calls): `pnpm smoke:db`, `pnpm smoke:claude`, `pnpm smoke:gemini`
-- `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens, conversations (threads + checkpoints) and feedback for cleanup after manual tests. Delete their documents through the API first.
+- `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens, conversations (threads, checkpoints and their images) and feedback for cleanup after manual tests. Delete their documents through the API first.
 - `pnpm --filter @mrag/api create-indexes`: creates/updates regular indexes plus the Atlas Vector Search (`chunk_vector`) and Atlas Search (`chunk_text`) indexes (Mongoose doesn't manage those). Safe to rerun; rerun after changing index definitions.
 - `pnpm --filter @mrag/api check:vector-search`: live check that `$vectorSearch` never returns another user's chunks (creates and removes two throwaway users)
 - Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running.
@@ -69,6 +70,14 @@ Workspace notes:
     - On Vercel a disconnect does not reach Express (tested 2026-12-21, even with `supportsCancellation` in `server/apps/api/vercel.json`): the run finishes and the turn is saved. Both chat routes pass their run to `waitUntil` so cleanup would still finish if Vercel cancels. See PLAN.md Phase 5.
   - The answer check sees the last three transcript turns, so answers about the conversation itself pass.
   - Client: `streamChat()` shares `refreshSession()`/`endSession()` with Axios; `useChatStream` clears the draft on `search`/`retry` steps.
+- Images (Phase 7):
+  - Ingestion: `src/ingest/image.ts` (`prepareImage` with sharp, `renderPdfPages` with unpdf + `@napi-rs/canvas`). `Chunk.imageUrl` is the JPEG Claude sees; `thumbnailUrl` a WebP preview. PDF rendering is best effort (a failed page stays text-only).
+  - Agent history holds image *references* (`imageRef(pathname)`, data `blob:<pathname>`); `hydrateImages()` fills in the bytes for each call and never changes the stored history. Referenced images live under `threadPrefix(userId, threadId)` (attachments and copies of result pictures), deleted with the thread.
+  - A tool result containing `search_result` blocks may hold nothing else: result pictures go after the tool results in the same user turn (`state.pictures`), each labelled with its source.
+  - `callAgent` sends `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` (beta `thinking-binding-controls-2026-08-01`): changing `AGENT_SYSTEM` or the tools drops old conversations' outdated thinking blocks instead of failing. Still keep histories append-only.
+  - Every per-run graph input (`newImages`, `scope`, ...) must be passed on every run, also when empty, or the checkpoint's old value carries over.
+  - Media routes: `GET /media/:chunkId[/thumbnail]`, `GET /threads/:id/images/:imageId`, all through `http/sendBlob.ts` after an ownership check. Sources expose those API paths, never blob pathnames. Client: `useAuthedImage()` / `AuthedImage` (Axios blob → object URL, revoked when the query cache drops it).
+  - Client tests: `src/test/setup.ts` replaces `URL.createObjectURL` (Vitest's can't read jsdom Blobs); `lib/images.ts` (canvas resizing) is mocked in tests.
 - Feedback: `POST /feedback` (`routes/v1/feedback.ts`) checks thread ownership with `findOwnedThread()` (`services/threads.ts`) and that the message is an assistant message of the transcript at `Thread.checkpointId`; it upserts one `Feedback` per user and message. `GET /threads/:id` adds the user's ratings (`withFeedback()`); deleting a thread deletes its feedback. UI: `components/chat/FeedbackBar.tsx`.
 - Frontend (Phase 6): pages in `client/src/pages` (`ChatPage`, `LibraryPage`, `DocumentDetailPage`) inside `components/AppShell.tsx`. Query keys live with their hooks (`documentKeys`, `threadKeys`). A new conversation's first answer seeds the thread and list caches before navigating to `/chat/:threadId`. PDF files open through `useOpenDocument()` (Axios blob, then `blob:…#page=n` in a tab opened at click time). No shadcn/ui: small components in `components/ui`. Answers (and the streaming draft) render as Markdown through `components/chat/Markdown.tsx` (`react-markdown` + `remark-gfm`, no raw HTML); its remark plugin turns `[n]` in text nodes into citation buttons.
 - Client tests: `src/test/render.tsx` renders the whole app at a URL, signed in, with a `location` probe. In Vitest, `beforeEach(() => mock.mockReset())` returns the mock and Vitest calls it as a cleanup hook: use a block body.
@@ -82,7 +91,7 @@ apps/
 ├── api/            # Express API, deployed as a Vercel function (Vercel project #1)
 │   └── src/
 │       ├── auth/           # jose JWT, argon2, requireAuth middleware
-│       ├── routes/v1/      # auth, uploads, documents, media, chat, threads, feedback
+│       ├── routes/v1/      # auth, uploads, documents, media, chat, threads (+ attached images), feedback
 │       ├── graph/          # LangGraph: state, tools, nodes, edges, prompts, builder
 │       ├── jobs/           # Inngest functions: ingest, ingestMedia, deleteDocument
 │       └── services/       # chatService, documentService, mediaService

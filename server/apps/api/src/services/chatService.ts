@@ -1,4 +1,5 @@
 import { DocumentModel, embedText } from "@mrag/core";
+import type { ScoredChunk } from "./retrieval.js";
 import type { ChatResponse, ChunkModality, Source } from "@mrag/shared";
 import { vectorSearch } from "./retrieval.js";
 
@@ -21,9 +22,18 @@ export type ContextChunk = {
   startSec?: number;
   endSec?: number;
   score: number;
+  /** Private Blob pathnames (server-side only; sources expose API paths instead). */
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  mediaUrl?: string;
 };
 
-export type RetrieveOptions = { documentIds?: string[]; modalities?: ChunkModality[]; limit?: number };
+export type RetrieveOptions = {
+  documentIds?: string[];
+  modalities?: ChunkModality[];
+  limit?: number;
+  excludeChunkIds?: string[];
+};
 
 /**
  * Embeds the query and returns the user's best-matching chunks that have text.
@@ -31,9 +41,21 @@ export type RetrieveOptions = { documentIds?: string[]; modalities?: ChunkModali
  */
 export async function retrieveContext(userId: string, query: string, opts: RetrieveOptions = {}): Promise<ContextChunk[]> {
   if (opts.documentIds && opts.documentIds.length === 0) return [];
-  const queryVector = await embedText(query);
+  return retrieveByVector(userId, await embedText(query), opts);
+}
+
+/** Like retrieveContext, from a query vector (e.g. an image's embedding). */
+export async function retrieveByVector(userId: string, queryVector: number[], opts: RetrieveOptions = {}): Promise<ContextChunk[]> {
+  if (opts.documentIds && opts.documentIds.length === 0) return [];
   const hits = (
-    await vectorSearch({ userId, queryVector, limit: opts.limit ?? TOP_K, documentIds: opts.documentIds, modalities: opts.modalities })
+    await vectorSearch({
+      userId,
+      queryVector,
+      limit: opts.limit ?? TOP_K,
+      documentIds: opts.documentIds,
+      modalities: opts.modalities,
+      excludeChunkIds: opts.excludeChunkIds,
+    })
   ).filter((h) => h.text?.trim());
   if (hits.length === 0) return [];
 
@@ -56,9 +78,18 @@ export async function retrieveContext(userId: string, query: string, opts: Retri
         ...(h.startSec != null ? { startSec: h.startSec } : {}),
         ...(h.endSec != null ? { endSec: h.endSec } : {}),
         score: h.score,
+        ...mediaPaths(h),
       },
     ];
   });
+}
+
+function mediaPaths(h: Pick<ScoredChunk, "imageUrl" | "thumbnailUrl" | "mediaUrl">) {
+  return {
+    ...(h.imageUrl ? { imageUrl: h.imageUrl } : {}),
+    ...(h.thumbnailUrl ? { thumbnailUrl: h.thumbnailUrl } : {}),
+    ...(h.mediaUrl ? { mediaUrl: h.mediaUrl } : {}),
+  };
 }
 
 /** Paragraphs become separate text blocks, so citations point at a paragraph rather than a whole chunk. */
@@ -70,8 +101,9 @@ export function splitParagraphs(text: string): string[] {
   return parts.length ? parts : [text.trim()];
 }
 
-export function sourceTitle(c: Pick<ContextChunk, "filename" | "page">): string {
-  return c.page != null ? `${c.filename}, page ${c.page}` : c.filename;
+export function sourceTitle(c: Pick<ContextChunk, "filename" | "page" | "modality">): string {
+  if (c.page != null) return `${c.filename}, page ${c.page}`;
+  return c.modality === "image" ? `${c.filename} (image)` : c.filename;
 }
 
 /** A chunk as a citable `search_result` block. The source names the document so the agent can narrow a search to it. */
@@ -99,6 +131,9 @@ function toSource(c: ContextChunk): Source {
     ...(c.page != null ? { page: c.page } : {}),
     ...(c.startSec != null ? { startSec: c.startSec } : {}),
     ...(c.endSec != null ? { endSec: c.endSec } : {}),
+    // API paths, fetched by the browser with its access token (blob URLs never leave the server).
+    ...(c.thumbnailUrl ? { thumbnailUrl: `/media/${c.chunkId}/thumbnail` } : {}),
+    ...(c.mediaUrl ? { mediaUrl: `/media/${c.chunkId}` } : {}),
     score: c.score,
   };
 }

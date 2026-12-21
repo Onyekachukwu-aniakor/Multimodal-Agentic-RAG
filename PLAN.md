@@ -99,7 +99,7 @@ user message (text and/or image)
 | Answer rendering | `react-markdown` + `remark-gfm` (GitHub-flavoured Markdown; raw HTML is not rendered). A small remark plugin turns `[n]` in text nodes into citation buttons, so markers in code stay literal. Adds ~50 kB gzipped; lazy-load if bundle size matters. |
 | Server state | TanStack Query with Axios-based query and mutation functions |
 | Uploads | `@vercel/blob/client` `upload()` (token from an Axios call), `onUploadProgress` |
-| Multimodal input | Paste/attach image in the chat box; optional voice note |
+| Multimodal input | Paste/attach image in the chat box (Phase 7, up to 3 per question); optional voice note |
 | Media display | Image lightbox, PDF page preview, `<audio>`/`<video>` that jump to timestamps |
 | Forms | React Hook Form + Zod |
 | Testing | Vitest + React Testing Library + MSW |
@@ -141,8 +141,10 @@ Rules:
 - **Text / DOCX:** `parse` → `chunk` → `embed-batch-N` → `finalize`
 - **PDF:** `split-pages` → `render-page-images` → `extract-text` → `embed-pages-batch-N` → `caption-pages` (optional) → `finalize`
   - *As built (Phase 2):* one `parse-and-chunk` step splits the PDF into single-page PDFs (pdf-lib, stored in Blob) and extracts each page's text (unpdf). `gemini-embedding-2` embeds each single-page PDF directly, so no page images are rendered. Pages with almost no text get a Claude Haiku caption (`caption-pages`). Pages with more than about 3,000 characters also get text chunks. Page thumbnail images for the UI are deferred to Phase 7.
+  - *As built (Phase 7):* `render-pages-N` steps (10 pages each) render every page with unpdf + `@napi-rs/canvas` to a JPEG (≤1280 px, `Chunk.imageUrl`) and a WebP thumbnail (≤320 px, `Chunk.thumbnailUrl`). Best effort: a page that fails stays text-only, and a batch where nothing renders stops the rendering. Stage `rendering` ("Preparing pages").
   - Gemini finding: an array of plain strings in one `embedContent` call returns **one combined** embedding. Batch with one Content object per item (`embedMany` in `packages/core`).
 - **Image:** `normalize` (`sharp`) → `caption` (Haiku) → `embed` → `finalize`
+  - *As built (Phase 7):* PNG, JPEG and WebP. `parse-and-chunk` re-encodes with sharp (EXIF orientation, metadata stripped, transparency on white, ≤50 MP input) to `image.jpg` (≤1280 px; `mediaUrl` and `imageUrl`) and `thumb.webp` (≤320 px). One `image` chunk; Haiku writes the caption (its text version, fallback "Image: <filename>"); `gemini-embedding-2` embeds the JPEG.
 - **Audio / video:** `media/segment.requested` (media worker) → `transcribe-segments` (Gemini) → `embed-segments-batch-N` → `finalize`
 
 Shared settings:
@@ -169,11 +171,11 @@ Document      { _id, userId, filename, mimeType,
 
 Chunk         { _id, userId, documentId,
                 modality: 'text'|'image'|'pdf_page'|'audio'|'video',
-                text, mediaUrl?, thumbnailUrl?, keyframeUrls?: [String],
+                text, mediaUrl?, imageUrl? /* JPEG Claude sees */, thumbnailUrl?, keyframeUrls?: [String],
                 page?, startSec?, endSec?, metadata,
                 embedding: [Number] /* 1536 */, createdAt }
 
-Thread        { _id /* = LangGraph thread_id */, userId, title, turnCount, lastMessageAt,
+Thread        { _id /* = LangGraph thread_id */, userId, title, turnCount, imageCount, lastMessageAt,
                 checkpointId? /* last successful run's checkpoint */,
                 runningUntil? /* per-thread run lock */, createdAt }
                 // The conversation itself lives in the LangGraph checkpoint (MongoDBSaver,
@@ -197,6 +199,8 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
   - Images and thumbnails: fetch with Axios (`responseType: 'blob'`) and use `URL.createObjectURL`.
   - Audio and video: the API returns a **short-lived signed URL** (a 5-minute media token) that the player streams from.
 - When sending images to Claude, the server sends them as base64.
+  - *As built (Phase 7):* the agent's history stores image *references* (an image block whose base64 data is `blob:<pathname>`), filled in with the bytes right before each Claude call (`graph/images.ts`). The checkpoint stays small, and the bytes are identical on every call (append-only history). Referenced images live under the thread's own prefix `users/<userId>/threads/<threadId>/` (`attachments/<uuid>.jpg` for images attached to questions, `context/<chunkId>.jpg` for copies of result pictures), so a conversation stays readable after a document is deleted. Deleting the thread (or the user) deletes the prefix.
+  - Sources carry API paths, never blob pathnames: `thumbnailUrl: /media/<chunkId>/thumbnail`, `mediaUrl: /media/<chunkId>`. The browser fetches them with Axios as blobs (`useAuthedImage`).
 
 ## 9. Auth (JWT)
 
@@ -227,10 +231,11 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 | `DELETE` | `/api/v1/documents/:id` | Axios | Start deletion |
 | `GET` | `/api/v1/media/:chunkId` | Axios (blob) | Authenticated derived media |
 | `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players |
-| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId, messageId }` |
+| `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId, messageId }`. `images`: up to 3 `{ mediaType, data /* base64 */ }`, ≤1 MB each |
 | `POST` | `/api/v1/chat/stream` | **fetch** | SSE: tokens, steps, `sources`, `done` |
 | `GET` | `/api/v1/threads` | Axios | List threads |
-| `GET` | `/api/v1/threads/:id` | Axios | Thread + its transcript (`messages[]`: user and assistant turns, with sources) |
+| `GET` | `/api/v1/threads/:id` | Axios | Thread + its transcript (`messages[]`: user and assistant turns, with sources; user turns list attached `images[]`) |
+| `GET` | `/api/v1/threads/:id/images/:imageId` | Axios (blob) | An image attached to a question in the thread (owner only) |
 | `DELETE` | `/api/v1/threads/:id` | Axios | Delete a thread |
 | `POST` | `/api/v1/feedback` | Axios | Thumbs up/down |
 | `POST` | `/api/inngest` | Inngest | Job endpoint (API app + media worker) |
@@ -371,6 +376,15 @@ VITE_API_BASE_URL=/api/v1
      - **Tests:** MSW page tests drive the whole app (`test/render.tsx`). The UI was also driven end to end in Edge (playwright-core, a scratch script) against local dev servers with real Claude, Gemini and Atlas.
      - **Feedback (added after Phase 6):** `POST /feedback` `{ threadId, messageId, rating: 'up'|'down', comment? }` rates an answer. The thread must be the user's and `messageId` an assistant message in its transcript (404 otherwise). One `Feedback` per user and message (unique index): rating again replaces the rating and comment. `GET /threads/:id` attaches the user's own `feedback` to assistant messages; deleting a thread (or the user, `delete-user`) deletes its feedback. In the UI, "Was this helpful?" sits under each answer; a thumbs down asks what was wrong (optional).
 8. **Phase 7, images:** ingestion, `search_by_image`, image blocks in Claude's context, image source cards (blob URLs from Axios).
+   - *As built:*
+     - **Ingestion:** images and PDF page rendering as in section 6. `GET /media/:chunkId` (normalised image, or a PDF page as a single-page PDF) and `/media/:chunkId/thumbnail` check the chunk's owner and that its document isn't being deleted; `Cache-Control: private, max-age=3600`.
+     - **Attached images:** `POST /chat` and `/chat/stream` take `images` (≤3 per question, ≤1 MB each decoded; the browser downsizes to ≤1568 px JPEG). The server re-encodes them with sharp before taking the thread (unreadable data is a 400), stores them under the thread, and counts them: at most 12 per conversation (409). The JSON limit on `/api/v1/chat` is 4.5 MB (Vercel's body limit).
+     - **Agent:** attached images go into the user turn, each after a label (`image_1`, `image_2`, numbered across the conversation). A second tool, `search_by_image(image, modalities?, documentIds?)`, takes a label (embeds that image with Gemini) or a result's chunk id (reuses its stored embedding and leaves that chunk out). There is no query rewrite for image searches.
+     - **Pictures in context:** for image and rendered-page results, the picture is sent after the tool results in the same user turn, labelled with the result's source: the API rejects a tool result that mixes `search_result` blocks with anything else. At most 3 pictures per search and 40 per conversation; beyond that, results are text-only.
+     - **Grading and checking:** Haiku grades with each hit's thumbnail (and the query image for an image search). The answer check sees this question's attachments and the pictures of cited sources (up to 4), so claims about what an image shows can pass.
+     - **Thinking blocks:** adding the tool changed the system prompt and tool list, which invalidates the thinking blocks of conversations started before. Every agent call sends `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` (beta `thinking-binding-controls-2026-08-01`), so such blocks are dropped instead of failing the request. New conversations stay append-only, so nothing is dropped there.
+     - **UI:** the composer attaches images (button or paste) with previews; sent questions show their images (local preview, then `GET /threads/:id/images/:imageId`). Source cards show thumbnails: an image opens full size in a lightbox, a page opens the PDF at that page. The library takes images, and the document page shows the image.
+     - **Checked:** 95 API and 35 client tests; a local end-to-end run against real Claude, Gemini, Atlas and Blob (26/26: captions, rendering, media access, a chart read from its picture, `search_by_image` with an attachment, cleanup); and the UI driven in Edge (12/12).
 9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
 10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.
 11. **Phase 10, hardening:** `helmet`, rate limits, cost limits, testing refresh-token reuse detection, error handling, production deploy.

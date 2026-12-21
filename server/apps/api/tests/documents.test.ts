@@ -1,7 +1,8 @@
 import { Types } from "mongoose";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DocumentModel } from "@mrag/core";
+import { get } from "@vercel/blob";
+import { Chunk, DocumentModel } from "@mrag/core";
 import { ApiErrorSchema, DocumentListResponseSchema, DocumentResponseSchema, UploadTokenResponseSchema } from "@mrag/shared";
 import { signAccessToken } from "../src/auth/tokens.js";
 import { createApp } from "../src/createApp.js";
@@ -120,6 +121,36 @@ describe("documents", () => {
     expect(peek.status).toBe(404);
     const file = await request(app).get(`/api/v1/documents/${bobs.id}/file`).set("Authorization", await auth(alice));
     expect(file.status).toBe(404);
+  });
+
+  it("serves a chunk's media and thumbnail only to its owner, never once the document is being deleted", async () => {
+    const { document } = DocumentResponseSchema.parse((await createDoc(alice, "cat.png")).body);
+    const prefix = `users/${alice}/docs/${document.id}/`;
+    const chunk = await Chunk.create({
+      userId: alice,
+      documentId: document.id,
+      modality: "image",
+      index: 0,
+      text: "A cat.",
+      mediaUrl: `${prefix}image.jpg`,
+      thumbnailUrl: `${prefix}thumb.webp`,
+    });
+    const bare = await Chunk.create({ userId: alice, documentId: document.id, modality: "text", index: 1, text: "Hi." });
+    vi.mocked(get).mockImplementation(async () => ({ statusCode: 200, stream: new Response("bytes").body, blob: { size: 5 } }) as never);
+    const a = await auth(alice);
+
+    const media = await request(app).get(`/api/v1/media/${chunk._id}`).set("Authorization", a);
+    expect(media.status).toBe(200);
+    expect(media.headers["content-type"]).toBe("image/jpeg");
+    expect(get).toHaveBeenLastCalledWith(`${prefix}image.jpg`, { access: "private" });
+    const thumb = await request(app).get(`/api/v1/media/${chunk._id}/thumbnail`).set("Authorization", a);
+    expect(thumb.headers["content-type"]).toBe("image/webp");
+
+    expect((await request(app).get(`/api/v1/media/${chunk._id}`).set("Authorization", await auth(bob))).status).toBe(404);
+    expect((await request(app).get(`/api/v1/media/${bare._id}/thumbnail`).set("Authorization", a)).status).toBe(404);
+    expect((await request(app).get("/api/v1/media/nope").set("Authorization", a)).status).toBe(404);
+    await DocumentModel.updateOne({ _id: document.id }, { $set: { status: "deleting" } });
+    expect((await request(app).get(`/api/v1/media/${chunk._id}`).set("Authorization", a)).status).toBe(404);
   });
 
   it("returns 404 (not 500) for malformed ids", async () => {

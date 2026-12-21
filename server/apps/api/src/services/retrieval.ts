@@ -12,6 +12,8 @@ export type VectorSearchParams = {
   limit?: number;
   modalities?: ChunkModality[];
   documentIds?: string[];
+  /** Chunks to leave out (e.g. the image a search_by_image call started from). */
+  excludeChunkIds?: string[];
 };
 
 export type ScoredChunk = {
@@ -23,6 +25,7 @@ export type ScoredChunk = {
   startSec?: number;
   endSec?: number;
   mediaUrl?: string;
+  imageUrl?: string;
   thumbnailUrl?: string;
   score: number;
 };
@@ -37,6 +40,7 @@ export function buildVectorSearchPipeline(p: VectorSearchParams): PipelineStage[
   const filter: Record<string, unknown> = { userId: new Types.ObjectId(p.userId) };
   if (p.modalities?.length) filter.modality = { $in: p.modalities };
   if (p.documentIds?.length) filter.documentId = { $in: p.documentIds.map((id) => new Types.ObjectId(id)) };
+  if (p.excludeChunkIds?.length) filter._id = { $nin: p.excludeChunkIds.map((id) => new Types.ObjectId(id)) };
 
   return [
     {
@@ -58,6 +62,7 @@ export function buildVectorSearchPipeline(p: VectorSearchParams): PipelineStage[
         startSec: 1,
         endSec: 1,
         mediaUrl: 1,
+        imageUrl: 1,
         thumbnailUrl: 1,
         score: { $meta: "vectorSearchScore" },
       },

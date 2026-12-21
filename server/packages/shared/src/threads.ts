@@ -4,6 +4,8 @@ import { FeedbackSchema } from "./feedback.js";
 
 /** Questions per conversation; after that, start a new one. */
 export const MAX_THREAD_TURNS = 25;
+/** Images attached across one conversation. */
+export const MAX_THREAD_IMAGES = 12;
 
 export const ThreadSchema = z.object({
   id: z.string(),
@@ -20,6 +22,8 @@ export const TranscriptMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string(),
   sources: z.array(SourceSchema).optional(),
+  /** Images attached to a user message; fetch them from /threads/:threadId/images/:id. */
+  images: z.array(z.object({ id: z.string() })).optional(),
   /** The user's own rating of an assistant message (GET /threads/:id only). */
   feedback: FeedbackSchema.optional(),
   createdAt: z.string(),

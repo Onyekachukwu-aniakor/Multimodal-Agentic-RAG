@@ -1,6 +1,8 @@
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { resolveUploadType } from "@mrag/shared";
+import { prepareImage, renderPdfPages, THUMB_EDGE, VIEW_EDGE } from "../src/ingest/image.js";
 import { extractPageTexts, splitPdfPages } from "../src/ingest/pdf.js";
 import { CHUNK_CHARS, extractText, splitText } from "../src/ingest/text.js";
 
@@ -29,6 +31,13 @@ describe("resolveUploadType", () => {
     expect(resolveUploadType("r.docx", "application/octet-stream")?.kind).toBe("text");
   });
 
+  it("accepts PNG, JPEG and WebP images", () => {
+    expect(resolveUploadType("cat.PNG", "")).toEqual({ mimeType: "image/png", kind: "image" });
+    expect(resolveUploadType("cat.jpeg", "image/jpeg")?.kind).toBe("image");
+    expect(resolveUploadType("cat.webp", "application/octet-stream")?.mimeType).toBe("image/webp");
+    expect(resolveUploadType("anim.gif", "image/gif")).toBeNull();
+  });
+
   it("rejects types that aren't supported yet", () => {
     expect(resolveUploadType("song.mp3", "audio/mpeg")).toBeNull();
     expect(resolveUploadType("noext", undefined)).toBeNull();
@@ -52,4 +61,34 @@ describe("PDF handling", () => {
     expect(texts).toHaveLength(3);
     expect(texts[2]).toContain("Cherries");
   });
+});
+
+describe("images", () => {
+  it("normalises an image to a bounded JPEG on white, with a small WebP thumbnail", async () => {
+    const png = await sharp({ create: { width: 3000, height: 1500, channels: 4, background: { r: 0, g: 0, b: 255, alpha: 0 } } }).png().toBuffer();
+    const out = await prepareImage(png);
+    const view = await sharp(out.view).metadata();
+    expect([view.format, view.width, view.height]).toEqual(["jpeg", VIEW_EDGE, VIEW_EDGE / 2]);
+    const { data } = await sharp(out.view).raw().toBuffer({ resolveWithObject: true });
+    expect(data[0]).toBeGreaterThan(240); // transparency flattened onto white
+    const thumb = await sharp(out.thumbnail).metadata();
+    expect([thumb.format, thumb.width]).toEqual(["webp", THUMB_EDGE]);
+    expect([out.width, out.height]).toEqual([VIEW_EDGE, VIEW_EDGE / 2]);
+  });
+
+  it("doesn't enlarge small images and rejects bytes that aren't an image", async () => {
+    const small = await sharp({ create: { width: 50, height: 40, channels: 3, background: "#808080" } }).jpeg().toBuffer();
+    expect((await prepareImage(small)).width).toBe(50);
+    await expect(prepareImage(Buffer.from("not an image"))).rejects.toThrow();
+  });
+
+  it("renders PDF pages to images", async () => {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < 2; i++) doc.addPage([300, 400]).drawRectangle({ x: 0, y: 0, width: 300, height: 200, color: rgb(1, 0, 0) });
+    const pages = await renderPdfPages(Buffer.from(await doc.save()), [1, 2, 3]);
+    const first = await sharp(pages.get(1)!.view).metadata();
+    expect([first.format, first.width, first.height]).toEqual(["jpeg", 960, VIEW_EDGE]);
+    expect(pages.get(2)).not.toBeNull();
+    expect(pages.get(3)).toBeNull(); // no such page: that page stays text-only
+  }, 30_000);
 });

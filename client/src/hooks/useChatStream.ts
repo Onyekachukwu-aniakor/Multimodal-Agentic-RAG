@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatStep, Source, TranscriptMessage } from "@mrag/shared";
 import { toClientError, type ClientError } from "../lib/http/errors";
+import type { PendingImage } from "../lib/images";
 import { streamChat } from "../lib/http/stream";
 
 export type ChatTurn = Pick<TranscriptMessage, "id" | "role" | "content" | "feedback"> & {
   sources?: Source[];
+  /** Attached images: saved ones by id (served by the thread), just-sent ones with a local preview `src`. */
+  images?: { id: string; src?: string }[];
   /** The user stopped this answer before it finished. */
   stopped?: boolean;
 };
@@ -30,7 +33,7 @@ export function useChatStream(opts: { threadId?: string | null; initialTurns?: C
 
   /** Resolves with the thread and its turns once the answer is done, or null if it failed or was stopped. */
   const send = useCallback(
-    async (message: string, scope?: { documentIds?: string[] }): Promise<SendResult> => {
+    async (message: string, opts?: { documentIds?: string[]; images?: PendingImage[] }): Promise<SendResult> => {
       if (pending) return null;
       const abort = new AbortController();
       abortRef.current = abort;
@@ -39,7 +42,13 @@ export function useChatStream(opts: { threadId?: string | null; initialTurns?: C
       setError(null);
       setDraft("");
       setStep(null);
-      const userTurn: ChatTurn = { id: `local-${Date.now()}`, role: "user", content: message };
+      const images = opts?.images ?? [];
+      const userTurn: ChatTurn = {
+        id: `local-${Date.now()}`,
+        role: "user",
+        content: message,
+        ...(images.length ? { images: images.map((img, i) => ({ id: `local-${i}`, src: img.previewUrl })) } : {}),
+      };
       let current = [...turns, userTurn];
       setTurns(current);
       let sources: Source[] = [];
@@ -49,7 +58,8 @@ export function useChatStream(opts: { threadId?: string | null; initialTurns?: C
           {
             message,
             ...(threadId ? { threadId } : {}),
-            ...(scope?.documentIds?.length ? { documentIds: scope.documentIds } : {}),
+            ...(opts?.documentIds?.length ? { documentIds: opts.documentIds } : {}),
+            ...(images.length ? { images: images.map(({ mediaType, data }) => ({ mediaType, data })) } : {}),
           },
           {
             signal: abort.signal,
