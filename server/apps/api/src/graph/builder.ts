@@ -80,10 +80,13 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
   try {
     let final: S | undefined;
     if (input.onEvent) {
-      const stream = await graph.stream(start, { ...config, streamMode: ["custom", "values"] as const });
-      for await (const [mode, chunk] of stream) {
+      const stream = await graph.stream(start, { ...config, streamMode: ["custom", "values"] });
+      // Read as [mode, chunk] pairs without relying on the inferred tuple type (it differs under
+      // the CommonJS type resolution Vercel builds with).
+      for await (const item of stream as AsyncIterable<unknown>) {
+        const [mode, chunk] = item as [string, unknown];
         if (mode === "custom") input.onEvent(chunk as ChatStreamEvent);
-        else final = chunk as S;
+        else if (mode === "values") final = chunk as S;
       }
     } else {
       final = await graph.invoke(start, config);
