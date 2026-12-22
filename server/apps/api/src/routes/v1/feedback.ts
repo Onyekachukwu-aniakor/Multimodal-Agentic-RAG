@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 import { Feedback } from "@mrag/core";
 import { FeedbackRequestSchema, type FeedbackResponse } from "@mrag/shared";
@@ -6,6 +7,7 @@ import { getTranscript } from "../../graph/builder.js";
 import { AppError } from "../../http/errors.js";
 import { withDb } from "../../http/withDb.js";
 import { findOwnedThread } from "../../services/threads.js";
+import { flushTraces, langsmith } from "../../services/tracing.js";
 
 export const feedbackRouter = Router();
 feedbackRouter.use(requireAuth, withDb);
@@ -33,6 +35,15 @@ feedbackRouter.post("/", async (req, res) => {
     },
     { upsert: true },
   );
+  // With tracing on, the rating is also attached to the answer's LangSmith trace (its run id is the message id).
+  const tracer = langsmith();
+  if (tracer) {
+    const sent = tracer
+      .createFeedback(input.messageId, "user_rating", { score: input.rating === "up" ? 1 : 0, traceId: input.messageId, ...(comment ? { comment } : {}) })
+      .then(flushTraces)
+      .catch((err: unknown) => console.error("Sending feedback to LangSmith failed", err));
+    waitUntil(sent);
+  }
   const body: FeedbackResponse = { messageId: input.messageId, feedback: { rating: input.rating, ...(comment ? { comment } : {}) } };
   res.json(body);
 });

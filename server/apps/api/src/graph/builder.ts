@@ -1,5 +1,7 @@
 import { END, START, StateGraph } from "@langchain/langgraph";
 import type { ChatStreamEvent, Source } from "@mrag/shared";
+import { randomUUID } from "node:crypto";
+import { traceCallbacks } from "../services/tracing.js";
 import { getCheckpointer, latestCheckpointId, rollbackCheckpoints } from "./checkpointer.js";
 import { agentNode, checkNode, finishNode, gradeNode, prepareNode, respondNode, rewriteNode, searchNode } from "./nodes.js";
 import { AgentState, MAX_REWRITES, type AgentStateType as S, type Attachment, type StepName } from "./state.js";
@@ -60,6 +62,8 @@ export type AgentRunInput = {
   signal?: AbortSignal;
   /** When set, the run is streamed and `step` / `token` events are passed here. */
   onEvent?: (event: ChatStreamEvent) => void;
+  /** Extra LangSmith tags and metadata (e.g. the eval variant). */
+  trace?: { tags?: string[]; metadata?: Record<string, unknown> };
 };
 export type AgentRunResult = { answer: string; sources: Source[]; messageId: string; steps: StepName[]; checkpointId: string };
 
@@ -73,11 +77,19 @@ export type AgentRunResult = { answer: string; sources: Source[]; messageId: str
 export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
   const graph = await getGraph();
   const from = input.fromCheckpointId ?? null;
+  // The run id names the LangSmith trace and becomes the answer's message id (finishNode).
+  const runId = randomUUID();
   const config = {
     configurable: { thread_id: input.threadId, ...(from ? { checkpoint_id: from } : {}) },
     recursionLimit: 100,
     durability: "exit" as const,
     signal: input.signal,
+    runId,
+    runName: "chat",
+    callbacks: traceCallbacks(),
+    tags: input.trace?.tags ?? [],
+    // The user's id (never their email) and the thread, to find traces; the question is in the inputs.
+    metadata: { user_id: input.userId, thread_id: input.threadId, ...input.trace?.metadata },
   };
   // Every per-run input is passed each time (also when empty): a value left out would carry over from the checkpoint.
   const start = {
@@ -86,6 +98,7 @@ export async function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
     question: input.question,
     scope: input.documentIds ?? null,
     newImages: input.images ?? [],
+    runId,
   };
 
   try {

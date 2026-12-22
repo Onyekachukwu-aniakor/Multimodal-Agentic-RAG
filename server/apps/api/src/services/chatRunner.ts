@@ -62,6 +62,8 @@ export type ChatRunOptions = {
   onStart?: (threadId: string) => void;
   /** Streams `step` / `token` events; `sources` and `done` are left to the caller. */
   onEvent?: (event: ChatStreamEvent) => void;
+  /** Extra LangSmith tags and metadata for the run. */
+  trace?: { tags?: string[]; metadata?: Record<string, unknown> };
 };
 
 /** Re-encodes attached images (bounded JPEGs, metadata stripped). Bad image data is a validation error. */
@@ -97,6 +99,7 @@ export async function runChat(userId: string, input: ChatRequest, opts: ChatRunO
       images,
       signal: opts.signal,
       onEvent: opts.onEvent,
+      trace: opts.trace,
     });
     await Thread.updateOne(
       { _id: thread.id },

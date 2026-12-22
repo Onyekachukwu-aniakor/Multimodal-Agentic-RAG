@@ -77,6 +77,8 @@ export const AgentState = Annotation.Root({
   /** This run's step names in order (also sent as SSE step events). */
   steps: replace<StepName[]>(() => []),
   startedAt: replace<string | null>(() => null),
+  /** This run's id (run input): the LangSmith trace id and the answer's message id, so ratings can be attached to traces. */
+  runId: replace<string | null>(() => null),
 
   /** Set when the run is done. */
   answer: replace<string | null>(() => null),

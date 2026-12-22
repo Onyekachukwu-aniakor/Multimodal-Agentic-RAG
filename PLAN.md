@@ -40,7 +40,7 @@ user message (text and/or image)
         search_knowledge(query, modalities?, documentIds?)
         search_by_image(imageRef)
         or answer directly
-   → retrieve: embed query → $vectorSearch (filter: userId, modality?)
+   → retrieve: embed query → $vectorSearch + Atlas Search full-text, fused by rank (filter: userId, modality?)
    → grade (Claude Haiku 5.5: text version + thumbnail for visual chunks)
         not relevant → rewrite query / change modality filter → retrieve again (max N loops)
         relevant     → build mixed context:
@@ -76,8 +76,8 @@ user message (text and/or image)
 | Image processing | `sharp` |
 | Auth | `jose` (JWT), `@node-rs/argon2` |
 | Security | `helmet`, `express-rate-limit` (shared store), `cookie-parser` |
-| Observability | LangSmith + `pino` |
-| Testing | Vitest + Supertest, plus an eval script |
+| Observability | LangSmith (optional tracing of each chat run, with user ratings attached) + `pino` |
+| Testing | Vitest + Supertest, plus an eval script (`tests/evals`) |
 
 ### Media worker (Docker container on Railway, Fly.io or Cloud Run)
 | Layer | Choice |
@@ -323,7 +323,8 @@ GEMINI_FLASH_MODEL (optional)
 # Media worker
 BLOB_READ_WRITE_TOKEN, INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY, PORT (host-set; MEDIA_WORKER_PORT locally)
 FFMPEG_PATH, FFPROBE_PATH, MEDIA_WORK_DIR (optional)
-LANGSMITH_API_KEY (optional)
+LANGSMITH_TRACING, LANGSMITH_API_KEY, LANGSMITH_PROJECT (optional; API only)
+RETRIEVAL_MODE=hybrid|vector, RETRIEVAL_TOP_K=8, AGENT_EFFORT=low, HELPER_EFFORT=low (API, optional)
 
 # Web (Vite)
 VITE_API_BASE_URL=/api/v1
@@ -408,6 +409,16 @@ VITE_API_BASE_URL=/api/v1
      - **Checked:** API 109, client 38, worker 6 (real ffmpeg), core 5 tests. Local end-to-end run against real Atlas, Blob, Gemini, Claude and the Inngest Dev Server (18/18): an 82 s MP4 (2 segments) and an M4A ingested; answers cite the right segment with timestamps; thumbnail and clip served; signed URL, Range 206, tampered token refused; cleanup. The UI driven in Edge (8/8): the document page plays and seeks the video and plays the audio; "Play from 01:00" in a source card plays from 60 s. Deployed 2026-12-22: the worker image built and runs on Railway (synced to Inngest Cloud as `mrag-media-worker`); production smoke test passed (an M4A ingested in 10 s, answer cited it with a time span, signed URL Range 206, tampered token 401, cleanup).
      - **Known limits:** a free-tier Gemini key allows about 20 Flash requests a day, one per minute of recording, so real use needs a paid key. The worker cuts a file's segments one after another, and the playback copy is a single ffmpeg pass in one step, so long videos take minutes on a small container (locally, a 20 s M4A went through the worker in 8 s; the 82 s test video took several minutes, mostly uploading its files over a slow home connection).
 10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.
+   - *As built:*
+     - **Eval set** (`server/apps/api/tests/evals/`): one fictional company, Kestrel Labs, with each fact in exactly one file: a handbook (Markdown, 2 chunks), a 3-page PDF report (page 2 is only a chart picture), three images (whiteboard, receipt, chart), a stand-up voice memo (M4A) and a 79 s onboarding video (2 segments; the guest Wi-Fi name is only on screen). `make-fixtures.ts` builds them (Windows text-to-speech for the speech; the files are committed). `cases.ts` has 24 questions: text 5, PDF 3, PDF chart 1, image 3, an attached photo of the receipt (`search_by_image`) 1, audio 3, video speech 3, video on-screen 1, two sources 1, not in the documents 3.
+     - **Runner** (`pnpm --filter @mrag/api eval`): uploads the fixtures for a dedicated eval user (`eval-bot@kestrel-labs.example`, password derived from a server secret) through the API (production by default, so the deployed worker ingests the media; `--api local` for local servers), and keeps them for later runs. Then (1) retrieval: each question searched as-is in both modes, recall@1/3/k and MRR of the right source; (2) answers: every question through the real agent in-process (`runChat`), once per variant (env overrides). A case passes when the answer has every required fact and cites the right source, or, for questions the documents don't answer, says it couldn't find it. Reports go to `tests/evals/results/<time>.md` (the JSON details are git-ignored). Conversations are deleted after each case.
+     - **Hybrid search:** `textSearch()` runs Atlas Search (`chunk_text`) with a `userId` filter (plus modality and document filters) and skips chunks not embedded yet; `hybridSearch()` runs it alongside `$vectorSearch` (each fetching twice the limit) and fuses the lists by reciprocal rank (k = 60). Text searches use it by default (`RETRIEVAL_MODE`); image searches stay vector-only.
+     - **Tuning:** `ragSettings()` reads `RETRIEVAL_MODE`, `RETRIEVAL_TOP_K`, `AGENT_EFFORT` and `HELPER_EFFORT` on each call, so the eval compares variants in one process. Medium effort for the agent or the helpers didn't improve answers on this set and made them slower, so both stay `low`.
+     - **Fixes the evals found:** the grader and the answer check saw only the first 2,500 characters of a passage while text chunks run to 3,600, so a fact late in a chunk was graded irrelevant (now 6,000, and a test keeps it above the chunk size). The answer check saw sources under their bare filename, so it rejected correct timing claims; it now gets the same titles as the agent (page or time span), the agent is told not to guess a time inside a segment, and a partial answer that names what's missing counts as answering. A question's embedding now retries twice (a per-minute Gemini 429 outlasted one retry). A failed answer check is logged with its reason.
+     - **LangSmith** (`services/tracing.ts`): on when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set. One shared client: the LangGraph run (`runName: "chat"`, metadata `user_id` and `thread_id`, never the email), the Anthropic client (`wrapAnthropic`, so each Claude call nests under its node) and the retrievers (`traced()`, showing each hit's source). The run id is the answer's message id, so `POST /feedback` also sends the rating to LangSmith (`user_rating`, 1 or 0). The chat and feedback routes flush traces inside `waitUntil`. Traces contain questions, document text and pictures.
+     - **Results** (reports in `tests/evals/results/`): retrieval, vector vs hybrid: recall@1 43% → 52%, recall@3 62% → 100%, MRR 0.59 → 0.75 (recall@8 is 100% for both: the set is only 11 chunks). Answers before the fixes: 22/24 in both modes. After them: vector 24/24, hybrid 24/24 (all 21 answerable questions with every fact and the right citation, all 3 unanswerable refused), agent at medium effort 24/24 but about 1 s slower on average; answer retries fell from about 0.2 to under 0.1 per question. Median answer time about 7.5 s.
+     - **Checked:** API 125, client 38, worker 6, core 5 tests; tracing run with an invalid LangSmith key (answers unaffected, the rejected uploads only logged). Real traces need the user's LangSmith key (not set yet).
+     - **Known limits:** the set is small (24 questions, 11 chunks), so it catches regressions and big differences, not small ones; runs vary a little because the models do (run a case a few times before trusting a single failure). The eval user and its documents live in the production database. Hybrid search needs the `chunk_text` Atlas Search index (`create-indexes`).
 11. **Phase 10, hardening:** `helmet`, rate limits, cost limits, testing refresh-token reuse detection, error handling, production deploy.
 
 **MVP line:** after Phase 7 (text + PDF + images).

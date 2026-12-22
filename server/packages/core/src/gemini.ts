@@ -68,6 +68,11 @@ export async function withGeminiRetry<T>(fn: (signal: AbortSignal) => Promise<T>
  * on the fallback (≈ 215 s).
  */
 const EMBED_RETRY: RetryOptions = { delaysMs: [2_000], timeoutMs: 100_000 };
+/**
+ * A question's embedding: one small request, and the whole answer waits on it. A per-minute 429 under load
+ * outlasted a single 2 s retry in the Phase 9 evals, so it gets two retries with shorter timeouts.
+ */
+const QUERY_EMBED_RETRY: RetryOptions = { delaysMs: [1_500, 5_000], timeoutMs: 30_000 };
 const TRANSCRIBE_RETRY: RetryOptions = { delaysMs: [3_000], timeoutMs: 70_000 };
 const FALLBACK_RETRY: RetryOptions = { delaysMs: [], timeoutMs: 70_000 };
 
@@ -95,7 +100,7 @@ function toPart(item: EmbedInput): Part {
  * Each item must be its own Content object: an array of plain strings is
  * combined into a single embedding by gemini-embedding-2.
  */
-export async function embedMany(items: EmbedInput[]): Promise<number[][]> {
+export async function embedMany(items: EmbedInput[], retry: RetryOptions = EMBED_RETRY): Promise<number[][]> {
   if (items.length === 0) return [];
   const res = await withGeminiRetry(
     (abortSignal) =>
@@ -104,7 +109,7 @@ export async function embedMany(items: EmbedInput[]): Promise<number[][]> {
         contents: items.map((item) => ({ role: "user", parts: [toPart(item)] })),
         config: { outputDimensionality: EMBEDDING_DIMENSIONS, abortSignal },
       }),
-    EMBED_RETRY,
+    retry,
   );
   const vectors = res.embeddings?.map((e) => e.values ?? []) ?? [];
   if (vectors.length !== items.length) {
@@ -117,11 +122,11 @@ export async function embedMany(items: EmbedInput[]): Promise<number[][]> {
 }
 
 export async function embedText(text: string): Promise<number[]> {
-  return (await embedMany([{ text }]))[0]!;
+  return (await embedMany([{ text }], QUERY_EMBED_RETRY))[0]!;
 }
 
 export async function embedImage(data: Buffer, mimeType: string): Promise<number[]> {
-  return (await embedMany([{ data, mimeType }]))[0]!;
+  return (await embedMany([{ data, mimeType }], QUERY_EMBED_RETRY))[0]!;
 }
 
 /** What Gemini hears (and, for video, sees) in one audio or video segment. */

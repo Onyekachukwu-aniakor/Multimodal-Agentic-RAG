@@ -76,3 +76,28 @@ export function maxUploadBytes(kind?: DocumentKind): number {
 export function maxMediaSeconds(): number {
   return positiveNumber(process.env.MAX_MEDIA_MINUTES, 60) * 60;
 }
+
+export type Effort = "low" | "medium" | "high";
+export type RetrievalMode = "hybrid" | "vector";
+const EFFORTS: readonly Effort[] = ["low", "medium", "high"];
+
+function oneOf<T extends string>(raw: string | undefined, allowed: readonly T[], fallback: T): T {
+  const v = raw?.trim().toLowerCase();
+  return v && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
+
+/**
+ * Retrieval and model settings, read on every call (cheap) so the eval runner can compare variants in one process.
+ * Defaults come from the Phase 9 evals (see PLAN.md §13, Phase 9):
+ * - RETRIEVAL_MODE: `hybrid` (vector + Atlas Search full-text, fused by rank) or `vector`.
+ * - RETRIEVAL_TOP_K: chunks per search (default 8).
+ * - AGENT_EFFORT / HELPER_EFFORT: effort for Sonnet (agent) and Haiku (grading, rewrites, answer check).
+ */
+export function ragSettings(): { retrievalMode: RetrievalMode; topK: number; agentEffort: Effort; helperEffort: Effort } {
+  return {
+    retrievalMode: oneOf(process.env.RETRIEVAL_MODE, ["hybrid", "vector"] as const, "hybrid"),
+    topK: Math.min(Math.round(positiveNumber(process.env.RETRIEVAL_TOP_K, 8)), 20),
+    agentEffort: oneOf(process.env.AGENT_EFFORT, EFFORTS, "low"),
+    helperEffort: oneOf(process.env.HELPER_EFFORT, EFFORTS, "low"),
+  };
+}

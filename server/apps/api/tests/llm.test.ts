@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { callAgent, checkAnswer, gradeChunks, rewriteQuery } from "../src/graph/llm.js";
+import { callAgent, checkAnswer, gradeChunks, PASSAGE_CHARS, rewriteQuery } from "../src/graph/llm.js";
+import { CHUNK_CHARS } from "../src/ingest/text.js";
 
 const m = vi.hoisted(() => ({ stream: vi.fn(), parse: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => ({
@@ -118,6 +119,18 @@ describe("helper calls (Claude Haiku)", () => {
     expect(m.parse.mock.calls[0]![0].messages[0].content).toMatch(/^<question>q<\/question>/);
   });
 
+  it("titles sources like the agent sees them: page or time span included", async () => {
+    m.parse.mockResolvedValue(parsed({ grounded: true, answers_question: true, problem: "" }));
+    const base = { chunkId: "c", documentId: "d", score: 1, text: "t" };
+    await checkAnswer("q", "a [1][2].", [
+      { ...base, filename: "talk.mp4", modality: "video", startSec: 60, endSec: 79.4 },
+      { ...base, filename: "report.pdf", modality: "pdf_page", page: 2 },
+    ]);
+    const content: string = m.parse.mock.calls[0]![0].messages[0].content;
+    expect(content).toContain('<source n="1" title="talk.mp4, video 01:00–01:19">');
+    expect(content).toContain('<source n="2" title="report.pdf, page 2">');
+  });
+
   it("shows the checker attached images and pictures of cited sources before the text", async () => {
     m.parse.mockResolvedValue(parsed({ grounded: true, answers_question: true, problem: "" }));
     const img = (s: string) => ({ data: Buffer.from(s), mediaType: "image/jpeg" as const });
@@ -129,5 +142,11 @@ describe("helper calls (Claude Haiku)", () => {
     expect(content[1]!.source!.data).toBe(Buffer.from("att").toString("base64"));
     expect(content[2]!.text).toBe("Picture of source 2:");
     expect(content[4]!.text).toMatch(/^<question>What is this\?<\/question>/);
+  });
+});
+
+describe("passage limit", () => {
+  it("lets the grader and the answer check see a whole text chunk", () => {
+    expect(PASSAGE_CHARS).toBeGreaterThanOrEqual(CHUNK_CHARS);
   });
 });

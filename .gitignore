@@ -7,3 +7,6 @@ node_modules/
 .vercel
 .env*
 !.env.example
+
+# Eval run details (the .md summaries are kept)
+server/apps/api/tests/evals/results/*.json

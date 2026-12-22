@@ -3,15 +3,25 @@ import { Anthropic } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { BetaContentBlock, BetaMessageParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
+import { wrapAnthropic } from "langsmith/wrappers/anthropic";
 import { z } from "zod";
 import type { Source, TranscriptMessage } from "@mrag/shared";
+import { ragSettings } from "../config.js";
+import { sourceTitle } from "../services/chatService.js";
+import { langsmith } from "../services/tracing.js";
 import { AGENT_SYSTEM, CHECKER_SYSTEM, GRADER_SYSTEM, IMAGE_SEARCH_TOOL, REWRITER_SYSTEM, SEARCH_TOOL } from "./prompts.js";
 
 export const AGENT_MODEL = "claude-sonnet-5-5";
 export const HELPER_MODEL = "claude-haiku-5-5";
 
 let client: Anthropic | undefined;
-const anthropic = () => (client ??= new Anthropic());
+/** The Anthropic client; wrapped for LangSmith when tracing is on, so each call shows up inside the graph's trace. */
+const anthropic = (): Anthropic => {
+  if (client) return client;
+  const tracer = langsmith();
+  client = tracer ? wrapAnthropic(new Anthropic(), { client: tracer }) : new Anthropic();
+  return client;
+};
 
 export type AgentMessage = BetaMessageParam;
 export type AgentTurn = { content: BetaContentBlock[]; stopReason: string | null };
@@ -43,7 +53,7 @@ export async function callAgent(messages: AgentMessage[], opts: AgentCallOptions
       betas: ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"],
       fallbacks: "default",
       thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
-      output_config: { effort: "low" },
+      output_config: { effort: ragSettings().agentEffort },
       cache_control: { type: "ephemeral" },
       system: AGENT_SYSTEM,
       tools: [SEARCH_TOOL, IMAGE_SEARCH_TOOL],
@@ -58,14 +68,19 @@ export async function callAgent(messages: AgentMessage[], opts: AgentCallOptions
 
 /** Escapes text placed inside the XML-like tags of helper prompts. */
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const PASSAGE_CHARS = 2500;
+/**
+ * How much of each passage the grader and the answer check see. It must cover a whole text chunk
+ * (CHUNK_CHARS, 3,600): with 2,500 the end of a chunk was invisible, so a fact there was graded irrelevant
+ * (found by the Phase 9 evals). Long PDF page texts beyond this are also stored as text chunks.
+ */
+export const PASSAGE_CHARS = 6000;
 
 async function helper<T extends z.ZodType>(system: string, user: string | ContentBlockParam[], schema: T): Promise<z.infer<T> | null> {
   try {
     const res = await anthropic().messages.parse({
       model: HELPER_MODEL,
       max_tokens: 4000,
-      output_config: { effort: "low", format: zodOutputFormat(schema) },
+      output_config: { effort: ragSettings().helperEffort, format: zodOutputFormat(schema) },
       system,
       messages: [{ role: "user", content: user }],
     });
@@ -133,7 +148,7 @@ export async function checkAnswer(
   images: { attached?: PromptImage[]; sources?: Map<number, PromptImage> } = {},
 ): Promise<CheckVerdict> {
   const body = sources.length
-    ? sources.map((s, i) => `<source n="${i + 1}" title="${esc(s.filename)}">\n${esc(s.text.slice(0, PASSAGE_CHARS))}\n</source>`).join("\n")
+    ? sources.map((s, i) => `<source n="${i + 1}" title="${esc(sourceTitle(s))}">\n${esc(s.text.slice(0, PASSAGE_CHARS))}\n</source>`).join("\n")
     : "(The answer cites no sources.)";
   const recent = earlier.slice(-CHECK_HISTORY_MESSAGES);
   const conversation = recent.length

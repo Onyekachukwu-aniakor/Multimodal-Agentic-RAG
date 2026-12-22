@@ -6,6 +6,7 @@ import { AppError } from "../../http/errors.js";
 import { sseStream } from "../../http/sse.js";
 import { withDb } from "../../http/withDb.js";
 import { runChat } from "../../services/chatRunner.js";
+import { flushTraces } from "../../services/tracing.js";
 
 export const chatRouter = Router();
 chatRouter.use(requireAuth, withDb);
@@ -15,7 +16,8 @@ chatRouter.post("/", async (req, res) => {
   const input = ChatRequestSchema.parse(req.body);
   // Not cancellable: if the client leaves, the run still finishes and the turn is saved (waitUntil, see below).
   const run = runChat(req.auth!.userId, input);
-  waitUntil(run.catch(() => undefined));
+  // The function stays alive until the run is saved and its LangSmith trace is sent.
+  waitUntil(run.catch(() => undefined).then(flushTraces));
   const body: ChatResponse = await run;
   res.json(body);
 });
@@ -35,7 +37,7 @@ chatRouter.post("/stream", async (req, res) => {
   // On Vercel the disconnect was not seen here in testing, even with `supportsCancellation` (vercel.json): the run
   // finishes and is saved. If Vercel does cancel, it may stop the invocation; waitUntil keeps it alive for cleanup.
   const run = streamRun();
-  waitUntil(run.catch(() => undefined));
+  waitUntil(run.catch(() => undefined).then(flushTraces));
   await run;
 
   async function streamRun() {

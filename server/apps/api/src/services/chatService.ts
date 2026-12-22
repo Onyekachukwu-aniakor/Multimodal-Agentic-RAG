@@ -1,10 +1,8 @@
 import { DocumentModel, embedText } from "@mrag/core";
-import type { ScoredChunk } from "./retrieval.js";
 import { formatTimestamp, type ChatResponse, type ChunkModality, type Source } from "@mrag/shared";
-import { vectorSearch } from "./retrieval.js";
-
-/** How many chunks one search returns. */
-export const TOP_K = 8;
+import { ragSettings } from "../config.js";
+import { hybridSearch, vectorSearch, type ScoredChunk } from "./retrieval.js";
+import { traced } from "./tracing.js";
 
 export const NO_RESULTS_ANSWER =
   "I couldn't find anything in your documents about that. Try rephrasing the question, or upload a document that covers it.";
@@ -35,28 +33,57 @@ export type RetrieveOptions = {
   excludeChunkIds?: string[];
 };
 
+/** What a retriever span shows in LangSmith: each chunk's source and the start of its text. */
+const traceDocs = (chunks: ContextChunk[]) => ({
+  documents: chunks.map((c) => ({ page_content: c.text.slice(0, 500), metadata: { source: sourceTitle(c), chunkId: c.chunkId, score: c.score } })),
+});
+
 /**
- * Embeds the query and returns the user's best-matching chunks that have text.
+ * Embeds the query and returns the user's best-matching chunks that have text: hybrid (vector + full-text,
+ * fused by rank) or vector only, per RETRIEVAL_MODE.
  * `documentIds: []` means "no documents in scope" and returns nothing (an empty filter would search everything).
  */
-export async function retrieveContext(userId: string, query: string, opts: RetrieveOptions = {}): Promise<ContextChunk[]> {
-  if (opts.documentIds && opts.documentIds.length === 0) return [];
-  return retrieveByVector(userId, await embedText(query), opts);
-}
-
-/** Like retrieveContext, from a query vector (e.g. an image's embedding). */
-export async function retrieveByVector(userId: string, queryVector: number[], opts: RetrieveOptions = {}): Promise<ContextChunk[]> {
-  if (opts.documentIds && opts.documentIds.length === 0) return [];
-  const hits = (
-    await vectorSearch({
+export const retrieveContext = traced(
+  "retrieve",
+  "retriever",
+  async (userId: string, query: string, opts: RetrieveOptions = {}): Promise<ContextChunk[]> => {
+    if (opts.documentIds && opts.documentIds.length === 0) return [];
+    const { retrievalMode, topK } = ragSettings();
+    const params = {
       userId,
-      queryVector,
-      limit: opts.limit ?? TOP_K,
+      queryVector: await embedText(query),
+      limit: opts.limit ?? topK,
       documentIds: opts.documentIds,
       modalities: opts.modalities,
       excludeChunkIds: opts.excludeChunkIds,
-    })
-  ).filter((h) => h.text?.trim());
+    };
+    return withDocuments(userId, retrievalMode === "hybrid" ? await hybridSearch({ ...params, query }) : await vectorSearch(params));
+  },
+  traceDocs,
+);
+
+/** Like retrieveContext, from a query vector (e.g. an image's embedding). Always vector search: there are no words to match. */
+export const retrieveByVector = traced(
+  "retrieve_by_vector",
+  "retriever",
+  async (userId: string, queryVector: number[], opts: RetrieveOptions = {}): Promise<ContextChunk[]> => {
+    if (opts.documentIds && opts.documentIds.length === 0) return [];
+    const hits = await vectorSearch({
+      userId,
+      queryVector,
+      limit: opts.limit ?? ragSettings().topK,
+      documentIds: opts.documentIds,
+      modalities: opts.modalities,
+      excludeChunkIds: opts.excludeChunkIds,
+    });
+    return withDocuments(userId, hits);
+  },
+  traceDocs,
+);
+
+/** Adds filenames, and drops chunks without text or whose document is being deleted. */
+async function withDocuments(userId: string, found: ScoredChunk[]): Promise<ContextChunk[]> {
+  const hits = found.filter((h) => h.text?.trim());
   if (hits.length === 0) return [];
 
   // Filenames, and drop chunks whose document is being deleted.

@@ -355,6 +355,7 @@ export async function checkNode(s: S, config?: Config): Promise<AgentUpdate> {
   const steps = stepUpdate(s, config, "check");
   const verdict = await checkAnswer(s.question, assembled.answer, assembled.sources, s.transcript, await checkPictures(s, assembled.sources));
   if (verdict.ok) return { ...assembled, steps };
+  console.warn(`Answer check failed (attempt ${s.answerRetries + 1}): ${verdict.problem}`);
   if (s.answerRetries < MAX_ANSWER_RETRIES) {
     return {
       messages: [...s.messages.slice(0, -1), { role: "system", content: retryInstruction(verdict.problem) }],
@@ -381,7 +382,7 @@ async function checkPictures(s: S, sources: { chunkId: string }[]) {
 
 /** Adds the question and the final answer to the thread's display transcript. */
 export function finishNode(s: S): AgentUpdate {
-  const messageId = randomUUID();
+  const messageId = s.runId ?? randomUUID();
   const answer = s.answer ?? NO_RESULTS_ANSWER;
   return {
     messageId,
