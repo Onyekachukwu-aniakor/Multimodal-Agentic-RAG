@@ -67,7 +67,7 @@ export function DocumentDetailPage() {
             )}
 
             {(doc.data.kind === "audio" || doc.data.kind === "video") && (
-              <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4">
+              <section className="mt-6 rounded-2xl border border-slate-200 bg-surface p-4">
                 <MediaPlayer
                   key={doc.data.id}
                   kind={doc.data.kind}
@@ -77,7 +77,7 @@ export function DocumentDetailPage() {
               </section>
             )}
 
-            <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5">
+            <section className="mt-6 rounded-2xl border border-slate-200 bg-surface p-5">
               <h2 className="text-sm font-semibold">Status</h2>
               <div className="mt-2 max-w-sm">
                 <ProgressBadge doc={doc.data} wide />
@@ -98,7 +98,7 @@ export function DocumentDetailPage() {
               </dl>
             </section>
 
-            <section className="mt-6 flex items-center justify-between rounded-2xl border border-red-100 bg-white p-5">
+            <section className="mt-6 flex items-center justify-between rounded-2xl border border-red-100 bg-surface p-5">
               <div>
                 <h2 className="text-sm font-semibold">Delete document</h2>
                 <p className="text-xs text-slate-500">Removes the file and its passages. Past answers keep their text.</p>

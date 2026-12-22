@@ -22,7 +22,7 @@ export function Lightbox({ label, onClose, children }: { label: string; onClose:
       role="dialog"
       aria-modal="true"
       aria-label={label}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

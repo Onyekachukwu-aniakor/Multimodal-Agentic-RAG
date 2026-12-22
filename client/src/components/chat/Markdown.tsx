@@ -40,13 +40,13 @@ const base: Components = {
   h4: ({ node: _, ...props }) => <h4 className="mb-1 mt-3 font-semibold first:mt-0" {...props} />,
   strong: ({ node: _, ...props }) => <strong className="font-semibold text-slate-900" {...props} />,
   a: ({ node: _, ...props }) => (
-    <a className="text-brand-700 underline hover:text-brand-600" target="_blank" rel="noopener noreferrer" {...props} />
+    <a className="text-brand-ink-strong underline hover:text-brand-ink" target="_blank" rel="noopener noreferrer" {...props} />
   ),
   blockquote: ({ node: _, ...props }) => <blockquote className="my-2 border-l-2 border-slate-300 pl-3 text-slate-600" {...props} />,
   code: ({ node: _, ...props }) => <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[0.85em]" {...props} />,
   pre: ({ node: _, ...props }) => (
     <pre
-      className="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs leading-5 text-slate-100 [&>code]:bg-transparent [&>code]:p-0"
+      className="my-2 overflow-x-auto rounded-lg bg-code p-3 text-xs leading-5 text-[#e5e7f2] [&>code]:bg-transparent [&>code]:p-0"
       {...props}
     />
   ),
@@ -88,7 +88,7 @@ export function AnswerMarkdown({
             type="button"
             onClick={() => onCite?.(n)}
             aria-label={citeLabel?.(n) ?? `Source ${n}`}
-            className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-1 items-center justify-center rounded bg-brand-50 px-1 text-[10px] font-semibold not-italic text-brand-700 hover:bg-brand-500 hover:text-white"
+            className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-1 items-center justify-center rounded bg-brand-50 px-1 text-[10px] font-semibold not-italic text-brand-ink-strong hover:bg-brand-500 hover:text-white"
           >
             {n}
           </button>

@@ -12,6 +12,10 @@ export default defineConfig({
       "@mrag/shared": fileURLToPath(new URL("../server/packages/shared/src/index.ts", import.meta.url)),
     },
   },
+  build: {
+    // Fonts always ship as files: the CSP's font-src 'self' blocks data: URLs.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
+  },
   server: {
     port: 5173,
     strictPort: true,

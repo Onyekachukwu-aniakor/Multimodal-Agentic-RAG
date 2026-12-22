@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router";
 import { GuestRoute, ProtectedRoute } from "./auth/ProtectedRoute";
+import { HomePage } from "./pages/HomePage";
 import { AppShell } from "./components/AppShell";
 import { ChatPage } from "./pages/ChatPage";
 import { DocumentDetailPage } from "./pages/DocumentDetailPage";
@@ -11,6 +12,7 @@ export function App() {
   return (
     <Routes>
       <Route element={<GuestRoute />}>
+        <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
       </Route>
@@ -22,7 +24,7 @@ export function App() {
           <Route path="/library/:documentId" element={<DocumentDetailPage />} />
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to="/chat" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

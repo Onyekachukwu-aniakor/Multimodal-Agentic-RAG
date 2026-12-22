@@ -15,7 +15,7 @@ export function ThreadSidebar({ activeId }: { activeId: string | null }) {
       <div className="p-3">
         <Link
           to="/chat"
-          className="flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          className="flex w-full items-center justify-center rounded-lg border border-slate-300 bg-surface px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
         >
           New chat
         </Link>
@@ -34,7 +34,7 @@ export function ThreadSidebar({ activeId }: { activeId: string | null }) {
             <NavLink
               to={`/chat/${t.id}`}
               className={({ isActive }) =>
-                `min-w-0 flex-1 rounded-lg px-2 py-1.5 text-sm ${isActive ? "bg-white font-medium text-slate-900 shadow-xs" : "text-slate-600 hover:bg-white/70"}`
+                `min-w-0 flex-1 rounded-lg px-2 py-1.5 text-sm ${isActive ? "bg-surface font-medium text-slate-900 shadow-xs" : "text-slate-600 hover:bg-surface/70"}`
               }
             >
               <span className="block truncate">{t.title}</span>

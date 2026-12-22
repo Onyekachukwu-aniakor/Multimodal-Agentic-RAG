@@ -93,7 +93,7 @@ export function FeedbackBar({ threadId, messageId, initial }: { threadId: string
             maxLength={FEEDBACK_COMMENT_MAX}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Wrong facts, missing information, wrong source…"
-            className="block w-full resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500"
+            className="block w-full resize-none rounded-lg border border-slate-300 bg-surface px-3 py-2 text-sm outline-none focus:border-brand-500"
           />
           <div className="flex gap-2">
             <Button type="submit" size="sm" loading={save.isPending}>

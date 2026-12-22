@@ -58,7 +58,7 @@ export function SourceCard({
   return (
     <li
       id={id}
-      className={`rounded-xl border bg-white p-3 text-sm transition ${active ? "border-brand-500 ring-2 ring-brand-50" : "border-slate-200"}`}
+      className={`rounded-xl border bg-surface p-3 text-sm transition ${active ? "border-brand-500 ring-2 ring-brand-50" : "border-slate-200"}`}
     >
       <div className="flex items-start gap-2">
         <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded bg-slate-100 text-xs font-semibold text-slate-600">
@@ -86,26 +86,26 @@ export function SourceCard({
           <p className="mt-1 text-slate-600">
             {long && !expanded ? `${text.slice(0, EXCERPT_CHARS)}…` : text}
             {long && (
-              <button type="button" className="ml-1 text-xs font-medium text-brand-600 hover:underline" onClick={() => setExpanded((e) => !e)}>
+              <button type="button" className="ml-1 text-xs font-medium text-brand-ink hover:underline" onClick={() => setExpanded((e) => !e)}>
                 {expanded ? "Show less" : "Show more"}
               </button>
             )}
           </p>
           <div className="mt-2 flex gap-3 text-xs font-medium">
             {media && source.startSec != null ? (
-              <button type="button" className="text-brand-600 hover:underline" onClick={() => setPlaying((p) => !p)} aria-expanded={playing}>
+              <button type="button" className="text-brand-ink hover:underline" onClick={() => setPlaying((p) => !p)} aria-expanded={playing}>
                 {playing ? "Hide player" : `Play from ${formatTimestamp(source.startSec)}`}
               </button>
             ) : null}
             {image && source.mediaUrl ? (
-              <button type="button" className="text-brand-600 hover:underline" onClick={() => setViewing(true)}>
+              <button type="button" className="text-brand-ink hover:underline" onClick={() => setViewing(true)}>
                 View image
               </button>
             ) : null}
             {pdf ? (
               <button
                 type="button"
-                className="text-brand-600 hover:underline disabled:opacity-60"
+                className="text-brand-ink hover:underline disabled:opacity-60"
                 disabled={opening}
                 onClick={() => onOpen(source.documentId, source.page)}
               >

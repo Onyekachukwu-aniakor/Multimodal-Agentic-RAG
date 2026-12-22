@@ -30,10 +30,28 @@ const noDocuments = [
 ];
 
 describe("login flow", () => {
-  it("sends signed-out visitors to the login page", async () => {
+  it("shows signed-out visitors the home page", async () => {
     server.use(noSession);
     renderAt("/");
+    expect(await screen.findByRole("heading", { level: 1, name: /Ask your files anything/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Log in" })[0]).toHaveAttribute("href", "/login");
+  });
+
+  it("sends signed-out visitors of the app to the login page", async () => {
+    server.use(noSession);
+    renderAt("/chat");
     expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+  });
+
+  it("shows and hides the password", async () => {
+    server.use(noSession);
+    renderAt("/login");
+    const input = await screen.findByLabelText("Password");
+    expect(input).toHaveAttribute("type", "password");
+    await userEvent.click(screen.getByRole("button", { name: "Show password" }));
+    expect(input).toHaveAttribute("type", "text");
+    await userEvent.click(screen.getByRole("button", { name: "Hide password" }));
+    expect(input).toHaveAttribute("type", "password");
   });
 
   it("validates with the shared schema before calling the API", async () => {

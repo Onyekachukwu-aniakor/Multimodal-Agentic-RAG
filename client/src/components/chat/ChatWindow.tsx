@@ -78,7 +78,7 @@ export function ChatWindow({
           {full && (
             <p className="mb-2 text-xs text-slate-500">
               This conversation has reached {MAX_THREAD_TURNS} questions.{" "}
-              <Link to="/chat" className="font-medium text-brand-600 hover:underline">
+              <Link to="/chat" className="font-medium text-brand-ink hover:underline">
                 Start a new one
               </Link>{" "}
               to keep asking.

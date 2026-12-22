@@ -120,6 +120,8 @@ describe("chat page", () => {
     renderApp("/chat");
     await userEvent.type(await screen.findByLabelText("Question"), "Tell me everything{Enter}");
     expect(await screen.findByText("Searching your documents…")).toBeInTheDocument();
+    const graph = screen.getByRole("list", { name: "Agent steps" });
+    expect(within(graph).getByText("Search").closest("li")).toHaveAttribute("aria-current", "step");
     await userEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("You stopped this answer.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

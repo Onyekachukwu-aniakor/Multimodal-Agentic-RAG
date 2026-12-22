@@ -17,14 +17,14 @@ export function DocumentList({
   deletingId: string | null;
 }) {
   return (
-    <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white" aria-label="Documents">
+    <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-surface" aria-label="Documents">
       {documents.map((doc) => (
         <li key={doc.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
           <span className="w-12 shrink-0 rounded bg-slate-100 py-0.5 text-center text-[11px] font-semibold uppercase text-slate-500">
             {KIND_LABEL[doc.kind]}
           </span>
           <div className="min-w-0 flex-1">
-            <Link to={`/library/${doc.id}`} className="block truncate text-sm font-medium text-slate-900 hover:text-brand-700 hover:underline">
+            <Link to={`/library/${doc.id}`} className="block truncate text-sm font-medium text-slate-900 hover:text-brand-ink-strong hover:underline">
               {doc.filename}
             </Link>
             <p className="text-xs text-slate-500">
@@ -39,7 +39,7 @@ export function DocumentList({
             {doc.status === "ready" && (
               <Link
                 to={`/chat?doc=${doc.id}`}
-                className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand-600 hover:bg-brand-50"
+                className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-50"
                 aria-label={`Ask about ${doc.filename}`}
               >
                 Ask

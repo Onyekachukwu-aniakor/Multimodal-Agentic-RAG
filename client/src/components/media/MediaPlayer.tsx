@@ -107,7 +107,7 @@ export function MediaPlayer({
         <audio ref={(n) => void (el.current = n)} {...shared} className="w-full" />
       )}
       {startSec != null && (
-        <button type="button" onClick={seekToStart} className="text-xs font-medium text-brand-600 hover:underline">
+        <button type="button" onClick={seekToStart} className="text-xs font-medium text-brand-ink hover:underline">
           Back to {formatTimestamp(startSec)}
         </button>
       )}
