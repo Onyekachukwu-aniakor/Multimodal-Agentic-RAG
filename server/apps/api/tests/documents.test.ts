@@ -76,8 +76,8 @@ describe("POST /uploads/token", () => {
 
   it("rejects unsupported types and oversized files", async () => {
     const a = await auth(alice);
-    const mp3 = await request(app).post("/api/v1/uploads/token").set("Authorization", a).send({ filename: "a.mp3", contentType: "audio/mpeg", sizeBytes: 10 });
-    expect(mp3.status).toBe(400);
+    const gif = await request(app).post("/api/v1/uploads/token").set("Authorization", a).send({ filename: "a.gif", contentType: "image/gif", sizeBytes: 10 });
+    expect(gif.status).toBe(400);
     const big = await request(app).post("/api/v1/uploads/token").set("Authorization", a).send({ filename: "a.pdf", contentType: "application/pdf", sizeBytes: 10 ** 12 });
     expect(big.status).toBe(413);
   });

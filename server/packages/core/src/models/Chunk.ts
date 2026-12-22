@@ -15,14 +15,18 @@ const chunkSchema = new Schema(
     index: { type: Number, required: true },
     // Empty only briefly: pages without extractable text get a caption before embedding.
     text: { type: String, default: "" },
-    /** Private Blob pathname of derived media: the single-page PDF of a page, the normalised image of an image. */
+    /**
+     * Private Blob pathname of derived media: the single-page PDF of a page, the normalised image of an image,
+     * the small re-encoded clip of an audio/video segment (what was transcribed and embedded).
+     */
     mediaUrl: { type: String },
-    /** Private Blob pathname of the JPEG Claude sees: the normalised image, or the rendered PDF page. */
+    /** Private Blob pathname of the JPEG Claude sees: the normalised image, the rendered PDF page, or a video segment's keyframe strip. */
     imageUrl: { type: String },
-    /** Private Blob pathname of a small WebP preview (images and rendered PDF pages). */
+    /** Private Blob pathname of a small WebP preview (images, rendered PDF pages, video segments). */
     thumbnailUrl: { type: String },
     keyframeUrls: { type: [String], default: undefined },
     page: { type: Number },
+    /** Audio/video segments: where the segment sits in the recording. */
     startSec: { type: Number },
     endSec: { type: Number },
     metadata: { type: Schema.Types.Mixed, default: {} },

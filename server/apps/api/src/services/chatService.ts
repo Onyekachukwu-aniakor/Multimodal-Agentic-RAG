@@ -1,6 +1,6 @@
 import { DocumentModel, embedText } from "@mrag/core";
 import type { ScoredChunk } from "./retrieval.js";
-import type { ChatResponse, ChunkModality, Source } from "@mrag/shared";
+import { formatTimestamp, type ChatResponse, type ChunkModality, type Source } from "@mrag/shared";
 import { vectorSearch } from "./retrieval.js";
 
 /** How many chunks one search returns. */
@@ -101,8 +101,12 @@ export function splitParagraphs(text: string): string[] {
   return parts.length ? parts : [text.trim()];
 }
 
-export function sourceTitle(c: Pick<ContextChunk, "filename" | "page" | "modality">): string {
+export function sourceTitle(c: Pick<ContextChunk, "filename" | "page" | "modality" | "startSec" | "endSec">): string {
   if (c.page != null) return `${c.filename}, page ${c.page}`;
+  if ((c.modality === "audio" || c.modality === "video") && c.startSec != null) {
+    const end = c.endSec != null ? `–${formatTimestamp(c.endSec)}` : "";
+    return `${c.filename}, ${c.modality} ${formatTimestamp(c.startSec)}${end}`;
+  }
   return c.modality === "image" ? `${c.filename} (image)` : c.filename;
 }
 

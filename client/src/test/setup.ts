@@ -10,6 +10,10 @@ let blobUrls = 0;
 URL.createObjectURL = () => `blob:http://localhost/test-${++blobUrls}`;
 URL.revokeObjectURL = () => undefined;
 
+// jsdom has no media playback: players get a play() that resolves and a pause() that does nothing.
+HTMLMediaElement.prototype.play = () => Promise.resolve();
+HTMLMediaElement.prototype.pause = () => undefined;
+
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   cleanup();

@@ -38,8 +38,16 @@ describe("resolveUploadType", () => {
     expect(resolveUploadType("anim.gif", "image/gif")).toBeNull();
   });
 
-  it("rejects types that aren't supported yet", () => {
-    expect(resolveUploadType("song.mp3", "audio/mpeg")).toBeNull();
+  it("accepts MP3, WAV, M4A, MP4 and MOV, including other names browsers use", () => {
+    expect(resolveUploadType("song.mp3", "audio/mpeg")).toEqual({ mimeType: "audio/mpeg", kind: "audio" });
+    expect(resolveUploadType("memo.m4a", "audio/x-m4a")).toEqual({ mimeType: "audio/mp4", kind: "audio" });
+    expect(resolveUploadType("take.wav", "audio/wave")).toEqual({ mimeType: "audio/wav", kind: "audio" });
+    expect(resolveUploadType("clip.MOV", "")).toEqual({ mimeType: "video/quicktime", kind: "video" });
+    expect(resolveUploadType("talk.mp4", "video/mp4")?.kind).toBe("video");
+  });
+
+  it("rejects types that aren't supported", () => {
+    expect(resolveUploadType("clip.mkv", "video/x-matroska")).toBeNull();
     expect(resolveUploadType("noext", undefined)).toBeNull();
   });
 });

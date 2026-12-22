@@ -12,6 +12,8 @@ const STATUS: Record<DocumentDto["status"], { label: string; style: string }> = 
 const STAGE: Record<string, string> = {
   parsing: "Reading",
   rendering: "Preparing pages",
+  segmenting: "Splitting recording",
+  transcribing: "Transcribing",
   embedding: "Indexing",
 };
 

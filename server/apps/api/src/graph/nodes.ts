@@ -228,10 +228,10 @@ async function imageQuery(s: S, ref: string): Promise<{ vector: number[]; exclud
     return { vector: await embedImage(await readBlob(a.pathname), "image/jpeg") };
   }
   const chunk = await Chunk.findOne(
-    { _id: ref, userId: s.userId, modality: { $in: ["image", "pdf_page"] }, embedding: { $exists: true } },
+    { _id: ref, userId: s.userId, modality: { $in: ["image", "pdf_page", "video"] }, embedding: { $exists: true } },
     { embedding: 1 },
   ).lean();
-  if (!chunk?.embedding?.length) return "No image or PDF page result has that chunk id.";
+  if (!chunk?.embedding?.length) return "No image, PDF page or video result has that chunk id.";
   return { vector: chunk.embedding, exclude: [ref] };
 }
 
@@ -307,7 +307,8 @@ async function resultPictures(s: S, chunks: ContextChunk[]): Promise<BetaContent
     const pathname = copied.get(c.chunkId);
     if (!pathname) return [];
     const { source, title } = toSearchResult(c);
-    return [{ type: "text", text: `Picture of the search result "${title}" (${source}):` }, imageRef(pathname)];
+    const what = c.modality === "video" ? "Three keyframes, left to right, of" : "Picture of";
+    return [{ type: "text", text: `${what} the search result "${title}" (${source}):` }, imageRef(pathname)];
   });
 }
 

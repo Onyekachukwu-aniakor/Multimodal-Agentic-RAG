@@ -4,3 +4,4 @@ packages:
   - "client"
 onlyBuiltDependencies:
   - esbuild
+  - ffmpeg-static

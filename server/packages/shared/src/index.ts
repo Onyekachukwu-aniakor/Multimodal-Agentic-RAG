@@ -5,4 +5,5 @@ export * from "./documents.js";
 export * from "./errors.js";
 export * from "./feedback.js";
 export * from "./health.js";
+export * from "./media.js";
 export * from "./threads.js";

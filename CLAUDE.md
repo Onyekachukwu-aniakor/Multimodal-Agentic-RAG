@@ -16,7 +16,9 @@ Phase 5 complete (2026-12-21): conversations (`Thread` + LangGraph MongoDB check
 Phase 7 complete (2026-12-21): images. PNG/JPEG/WebP upload (normalised, captioned by Haiku, embedded), PDF pages rendered to images and thumbnails, `search_by_image`, pictures of image and page results in Claude's context, images attached to questions, thumbnails and a lightbox in source cards. This is the MVP line.
 Phase 6 complete (2026-12-21): the frontend. Chat page with a conversation sidebar, clickable citations and source cards (PDF sources open at their page), document scope picker and Stop; Library with multi-file upload progress, processing progress, filters and delete; a document page.
 
-The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). `apps/media-worker` is not created yet. [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
+Phase 8 built (2026-12-22): audio and video. MP3/WAV/M4A/MP4/MOV upload; the media worker (`server/apps/media-worker`, Docker + ffmpeg, a second Inngest app) cuts 60 s segments, keyframe strips and a playback copy; the API transcribes them with Gemini Flash and embeds each clip; timestamped citations; 5-minute signed player URLs with Range support; players in source cards and on the document page. Deployed 2026-12-22: worker on Railway, API and web redeployed from the CLI (production smoke test passed); not yet committed to `main`.
+
+The pnpm workspace root is the repo root; packages live in [server/](server/) (`apps/api`, `apps/media-worker`, `packages/shared`, `packages/core`) and [client/](client/) (`@mrag/web`). [PLAN.md](PLAN.md) is the source of truth for every decision (stack, data model, API, auth, jobs). Read the relevant PLAN.md section before starting a phase. When a decision changes, update PLAN.md first and keep this file in step with it.
 
 ## What this is
 
@@ -29,7 +31,8 @@ A multimodal agentic RAG app:
 
 Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (git-ignored; template in `server/.env.example`).
 - `pnpm dev`: API on http://localhost:3000 and web on http://localhost:5173 (Vite proxies `/api` to the API). `pnpm dev:api` / `pnpm dev:web` for one of them.
-- `pnpm dev:inngest`: local Inngest Dev Server (UI on http://localhost:8288), pointed at `/api/inngest`
+- `pnpm dev:worker`: media worker on http://localhost:3001 (`MEDIA_WORKER_PORT`; it ignores the `.env`'s `PORT`, which is the API's). Uses the `ffmpeg-static`/`ffprobe-static` dev binaries locally.
+- `pnpm dev:inngest`: local Inngest Dev Server (UI on http://localhost:8288), pointed at both apps' `/api/inngest` (API :3000, worker :3001)
 - `pnpm --filter @mrag/api inngest:send-test`: send a `system/ping` event
 - `pnpm build` / `pnpm typecheck` / `pnpm lint` / `pnpm test`
 - Single test: `pnpm --filter @mrag/api exec vitest run tests/auth.test.ts -t "rotates"` or `pnpm --filter @mrag/web exec vitest run src/lib/http/axios.test.ts`
@@ -38,7 +41,8 @@ Run from the repo root (pnpm 10, Node 22). API secrets live in `server/.env` (gi
 - `pnpm --filter @mrag/api delete-user <email>`: delete a user with their refresh tokens, conversations (threads, checkpoints and their images) and feedback for cleanup after manual tests. Delete their documents through the API first.
 - `pnpm --filter @mrag/api create-indexes`: creates/updates regular indexes plus the Atlas Vector Search (`chunk_vector`) and Atlas Search (`chunk_text`) indexes (Mongoose doesn't manage those). Safe to rerun; rerun after changing index definitions.
 - `pnpm --filter @mrag/api check:vector-search`: live check that `$vectorSearch` never returns another user's chunks (creates and removes two throwaway users)
-- Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running.
+- Local ingestion needs both `pnpm dev:api` and `pnpm dev:inngest` running; audio/video also needs `pnpm dev:worker`.
+- Media worker image (build from the repo root): `docker build -f server/apps/media-worker/Dockerfile -t mrag-media-worker .` It needs `BLOB_READ_WRITE_TOKEN`, `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY` (no database), and its public URL `https://<host>/api/inngest` synced as an app in Inngest Cloud (same environment as the API).
 
 Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
 - `multimodal-rag-api`: root directory `server/apps/api`, env vars set for production + preview. The repo root is linked to it (`.vercel/`), so `vercel deploy` from the repo root deploys the API.
@@ -48,6 +52,11 @@ Vercel (account `onyekachukwu-aniakor`, team `onyekachukwu-aniakors-projects`):
 - Vercel Blob: private store `multimodal-rag-files` connected to `multimodal-rag-api` (manages `BLOB_READ_WRITE_TOKEN`; copy it into `server/.env` for local work). Never return blob URLs to the browser; stream through `/documents/:id/file` (and later `/media/:chunkId`).
 - Both projects deploy from GitHub `main`. Vercel's Express detection checks `src/app.*` before `src/index.*` and requires the entry to import `express` itself: keep `src/index.ts` as the only file named like an entry that default-exports the app (don't add `src/app.ts`).
 - Inngest comes from the Vercel Marketplace integration (resource `account-copper-cloud`, connected to `multimodal-rag-api`); it manages `INNGEST_EVENT_KEY`/`INNGEST_SIGNING_KEY` in Vercel. Don't add those by hand there. After a deploy that adds or changes Inngest functions, Inngest Cloud resyncs through the integration, or by hand with `curl -X PUT https://multimodal-rag-api.vercel.app/api/inngest`.
+
+Railway (media worker):
+- Project `multimodal-rag-media-worker`, service `media-worker`, environment `production`, URL https://media-worker-production-a81f4198.up.railway.app (`/health`, `/api/inngest`). The repo root is linked to it (Railway CLI); deploy with `railway up --ci --service media-worker` from the repo root.
+- Service variables: `RAILWAY_DOCKERFILE_PATH=server/apps/media-worker/Dockerfile`, `PORT=3001`, `INNGEST_SERVE_ORIGIN` (its public URL), and `BLOB_READ_WRITE_TOKEN`/`INNGEST_SIGNING_KEY`/`INNGEST_EVENT_KEY` copied from the Vercel API project's production env (update them here too if they rotate there).
+- After a deploy that changes its functions, resync with `curl -X PUT https://media-worker-production-a81f4198.up.railway.app/api/inngest` (on this Windows machine curl needs `--ssl-no-revoke`).
 
 Workspace notes:
 - Packages export `src/*.ts` under the `development` condition (used by `tsx --conditions=development` and `customConditions` in tsconfig) and `dist/` otherwise. Vitest aliases `@mrag/*` to `src`; the web app's Vite config aliases `@mrag/shared` to its source. Vercel installs from the repo root and builds the packages first (`server/apps/api/vercel.json`, `client/vercel.json`).
@@ -78,6 +87,15 @@ Workspace notes:
   - Every per-run graph input (`newImages`, `scope`, ...) must be passed on every run, also when empty, or the checkpoint's old value carries over.
   - Media routes: `GET /media/:chunkId[/thumbnail]`, `GET /threads/:id/images/:imageId`, all through `http/sendBlob.ts` after an ownership check. Sources expose those API paths, never blob pathnames. Client: `useAuthedImage()` / `AuthedImage` (Axios blob → object URL, revoked when the query cache drops it).
   - Client tests: `src/test/setup.ts` replaces `URL.createObjectURL` (Vitest's can't read jsdom Blobs); `lib/images.ts` (canvas resizing) is mocked in tests.
+- Audio and video (Phase 8):
+  - Contract in `packages/shared/src/media.ts`: `segmentBounds()` (60 s segments, a tail under 15 s merges, so ≤ 75 s: `gemini-embedding-2` takes ~80 s of video with audio and one clip per request), the worker's request/result schemas, `mediaPrefix()`, `formatTimestamp()`, `MediaUrlResponseSchema`.
+  - Ingest (`jobs/ingest.ts`): `parse-and-chunk` checks the user's allowance (`MAX_MEDIA_MINUTES` total), then `step.invoke` calls the worker's `segment-media` via `referenceFunction({ appId: "mrag-media-worker", functionId: "segment-media" })`. Then `store-segments` → `transcribe-batch-N` (Flash, JSON `{ transcript, visual }`; `segmentText()` builds the text version, never empty) → embed (one clip per request) → finalize. If the document was deleted while the worker ran, `store-segments` deletes the worker's files.
+  - Worker (`apps/media-worker`): Express + `inngest/express`, Blob only. `process.ts` (clips, keyframe strip, thumbnail, playback copy), `ffmpeg.ts` (binaries from `FFMPEG_PATH`/`FFPROBE_PATH`, else the static dev packages, else PATH). Steps of 10 segments; the original is downloaded once per container (`MEDIA_WORK_DIR`).
+  - Chunks: `modality` audio/video, `startSec`/`endSec`, `mediaUrl` = clip, `imageUrl` = keyframe strip (video; the agent's result picture), `thumbnailUrl`. `Document.durationSec`, `playbackPathname`/`playbackMimeType`.
+  - Gemini calls retry 429/503 briefly (`withGeminiRetry` in core); transcription falls back to `GEMINI_FLASH_FALLBACK_MODEL` (default `gemini-3.1-flash-lite`: a different tier, since on the free tier `gemini-3.7-flash` shared 3.8's quota) when the main Flash model is overloaded, times out or has used up its daily quota (`isQuotaExhausted`: not retried; if both are out the document fails with a plain "quota for today has run out"). `failureMessage()` shows overloads in plain words.
+  - Playback: `POST /media/:chunkId/url` and `POST /documents/:id/url` → `/api/v1/play/<token>` (`services/mediaTokens.ts`: HS256 JWT with `MEDIA_URL_SECRET`, audience `mrag-media`, 5 minutes, user + document only). `routes/v1/play.ts` has no `requireAuth` (media elements can't send headers): it checks the token and ownership, then `sendBlobRange()` passes one HTTP Range to Blob (206).
+  - Agent: `sourceTitle()` adds `audio|video mm:ss–mm:ss`; `AGENT_SYSTEM` covers recordings; video results' keyframe strips go in as pictures ("Three keyframes ... of"); `search_by_image` also takes a video result's chunk id.
+  - Client: `components/media/MediaPlayer.tsx` (fetches the signed URL, seeks to `startSec` on `loadedmetadata`, on `error` fetches a new URL and resumes, at most 3 times). Source cards show the time span and "Play from mm:ss"; the document page plays the whole recording. Tests stub `HTMLMediaElement.prototype.play` (`test/setup.ts`).
 - Feedback: `POST /feedback` (`routes/v1/feedback.ts`) checks thread ownership with `findOwnedThread()` (`services/threads.ts`) and that the message is an assistant message of the transcript at `Thread.checkpointId`; it upserts one `Feedback` per user and message. `GET /threads/:id` adds the user's ratings (`withFeedback()`); deleting a thread deletes its feedback. UI: `components/chat/FeedbackBar.tsx`.
 - Frontend (Phase 6): pages in `client/src/pages` (`ChatPage`, `LibraryPage`, `DocumentDetailPage`) inside `components/AppShell.tsx`. Query keys live with their hooks (`documentKeys`, `threadKeys`). A new conversation's first answer seeds the thread and list caches before navigating to `/chat/:threadId`. PDF files open through `useOpenDocument()` (Axios blob, then `blob:…#page=n` in a tab opened at click time). No shadcn/ui: small components in `components/ui`. Answers (and the streaming draft) render as Markdown through `components/chat/Markdown.tsx` (`react-markdown` + `remark-gfm`, no raw HTML); its remark plugin turns `[n]` in text nodes into citation buttons.
 - Client tests: `src/test/render.tsx` renders the whole app at a URL, signed in, with a `location` probe. In Vitest, `beforeEach(() => mock.mockReset())` returns the mock and Vitest calls it as a cleanup hook: use a block body.
@@ -95,8 +113,8 @@ apps/
 │       ├── graph/          # LangGraph: state, tools, nodes, edges, prompts, builder
 │       ├── jobs/           # Inngest functions: ingest, ingestMedia, deleteDocument
 │       └── services/       # chatService, documentService, mediaService
-├── media-worker/   # Docker container (node:22 + ffmpeg) serving Inngest functions
-│                   # for audio/video segmentation; hosted off Vercel (Railway/Fly/Cloud Run)
+├── media-worker/   # Docker container (node:22 + ffmpeg) serving the `segment-media` Inngest function
+│                   # (app "mrag-media-worker"); hosted off Vercel (Railway/Fly/Cloud Run)
 └── web/            # Vite + React + TS + Tailwind v4 (Vercel project #2)
     └── src/
         ├── lib/http/       # tokenStore, axios instance, errors, stream (fetch SSE)
@@ -118,7 +136,7 @@ packages/
   - Cache the Mongoose connection globally.
   - Rate limiting needs a shared store.
 - **Uploads bypass the API body limit.** The browser uploads to Vercel Blob with a token from `POST /uploads/token`, then calls `POST /documents` to register the file and start ingestion.
-- **Media is never exposed by raw blob URL.** Serve it through the authenticated `/documents/:id/file` and `/media/:chunkId` endpoints, or short-lived signed URLs for `<audio>`/`<video>`. Images go to Claude as base64.
+- **Media is never exposed by raw blob URL.** Serve it through the authenticated `/documents/:id/file` and `/media/:chunkId` endpoints, or 5-minute signed `/play/<token>` URLs for `<audio>`/`<video>` (the token names a document, never a blob pathname). Images go to Claude as base64.
 - **Every chunk has a text version** (`Chunk.text`: the text itself, a caption or a transcript), used for grading, full-text search and context. Claude can't take audio or video, so it gets transcripts and keyframes.
 - **Embedding dimensions are fixed at 1536.** Changing this means changing the vector index and re-embedding everything.
 - **HTTP client split (frontend):**

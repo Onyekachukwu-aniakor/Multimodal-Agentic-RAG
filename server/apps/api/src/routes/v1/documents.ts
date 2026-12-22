@@ -16,6 +16,7 @@ import { inngest } from "../../jobs/client.js";
 import { DELETE_REQUESTED, INGEST_REQUESTED } from "../../jobs/events.js";
 import { sendBlob } from "../../http/sendBlob.js";
 import { uploadPrefix } from "../../services/blobStore.js";
+import { mediaUrlFor } from "../../services/mediaService.js";
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth, withDb);
@@ -46,7 +47,7 @@ documentsRouter.post("/", async (req, res) => {
   }
   const type = resolveUploadType(input.filename, blob.contentType);
   if (!type) throw new AppError("VALIDATION_ERROR", "This file type isn't supported yet");
-  if (blob.size > maxUploadBytes()) throw new AppError("PAYLOAD_TOO_LARGE", "File is too large");
+  if (blob.size > maxUploadBytes(type.kind)) throw new AppError("PAYLOAD_TOO_LARGE", "File is too large");
 
   const doc = await DocumentModel.create({
     userId,
@@ -89,6 +90,14 @@ documentsRouter.get("/:id", async (req, res) => {
 documentsRouter.get("/:id/file", async (req, res) => {
   const doc = await findOwned(req.auth!.userId, req.params.id);
   await sendBlob(res, doc.blobPathname, { contentType: doc.mimeType, filename: doc.filename, sizeBytes: doc.sizeBytes });
+});
+
+/** A 5-minute player URL for an audio or video document. */
+documentsRouter.post("/:id/url", async (req, res) => {
+  const userId = req.auth!.userId;
+  const doc = await findOwned(userId, req.params.id);
+  if (doc.kind !== "audio" && doc.kind !== "video") throw new AppError("NOT_FOUND", "This document isn't audio or video");
+  res.json(await mediaUrlFor(userId, doc));
 });
 
 /** Marks the document as deleting (hidden at once) and removes everything in the background. */

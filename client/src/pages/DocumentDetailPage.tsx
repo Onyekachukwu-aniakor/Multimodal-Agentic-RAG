@@ -1,9 +1,12 @@
 import { Link, useNavigate, useParams } from "react-router";
+import { formatTimestamp } from "@mrag/shared";
 import { ProgressBadge } from "../components/library/ProgressBadge";
 import { AuthedImage } from "../components/media/AuthedImage";
+import { MediaPlayer } from "../components/media/MediaPlayer";
 import { Button } from "../components/ui/Button";
 import { ConfirmButton } from "../components/ui/ConfirmButton";
 import { useDeleteDocument, useDocument, useOpenDocument } from "../hooks/useDocuments";
+import { getDocumentMediaUrl } from "../lib/api/media";
 import { formatBytes, formatDate } from "../lib/format";
 import { toClientError } from "../lib/http/errors";
 
@@ -63,6 +66,17 @@ export function DocumentDetailPage() {
               </section>
             )}
 
+            {(doc.data.kind === "audio" || doc.data.kind === "video") && (
+              <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4">
+                <MediaPlayer
+                  key={doc.data.id}
+                  kind={doc.data.kind}
+                  load={(signal) => getDocumentMediaUrl(doc.data.id, signal)}
+                  label={doc.data.filename}
+                />
+              </section>
+            )}
+
             <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold">Status</h2>
               <div className="mt-2 max-w-sm">
@@ -73,8 +87,12 @@ export function DocumentDetailPage() {
               <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
                 <Detail label="Size" value={formatBytes(doc.data.sizeBytes)} />
                 {doc.data.pageCount != null && <Detail label="Pages" value={String(doc.data.pageCount)} />}
+                {doc.data.durationSec != null && <Detail label="Length" value={formatTimestamp(doc.data.durationSec)} />}
                 {doc.data.kind !== "image" && (
-                  <Detail label="Passages indexed" value={doc.data.status === "ready" ? String(doc.data.chunkCount) : "—"} />
+                  <Detail
+                    label={doc.data.kind === "audio" || doc.data.kind === "video" ? "Segments indexed" : "Passages indexed"}
+                    value={doc.data.status === "ready" ? String(doc.data.chunkCount) : "—"}
+                  />
                 )}
                 <Detail label="Uploaded" value={formatDate(doc.data.createdAt)} />
               </dl>

@@ -29,7 +29,7 @@ uploadsRouter.post("/token", async (req, res) => {
       filename: [`Supported now: ${SUPPORTED_UPLOAD_EXTENSIONS.join(", ")}`],
     });
   }
-  const max = maxUploadBytes();
+  const max = maxUploadBytes(type.kind);
   if (input.sizeBytes > max) {
     throw new AppError("PAYLOAD_TOO_LARGE", `Files can be at most ${Math.round(max / 1024 / 1024)} MB`);
   }

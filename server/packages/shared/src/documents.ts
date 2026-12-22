@@ -39,7 +39,7 @@ export const DocumentListQuerySchema = z.object({
   status: DocumentStatus.optional(),
 });
 
-/** File types accepted so far: text, PDF and images (Phase 7). Audio and video come later. */
+/** Accepted file types: text, PDF, images (Phase 7), audio and video (Phase 8). */
 const UPLOAD_TYPES: Record<string, { kind: DocumentKind; ext: string[] }> = {
   "text/plain": { kind: "text", ext: [".txt"] },
   "text/markdown": { kind: "text", ext: [".md", ".markdown"] },
@@ -48,7 +48,22 @@ const UPLOAD_TYPES: Record<string, { kind: DocumentKind; ext: string[] }> = {
   "image/png": { kind: "image", ext: [".png"] },
   "image/jpeg": { kind: "image", ext: [".jpg", ".jpeg"] },
   "image/webp": { kind: "image", ext: [".webp"] },
+  "audio/mpeg": { kind: "audio", ext: [".mp3"] },
+  "audio/wav": { kind: "audio", ext: [".wav"] },
+  "audio/mp4": { kind: "audio", ext: [".m4a"] },
+  "video/mp4": { kind: "video", ext: [".mp4"] },
+  "video/quicktime": { kind: "video", ext: [".mov"] },
 };
+/** Other names browsers report for the same types. */
+const MIME_ALIASES: Record<string, string> = {
+  "audio/mp3": "audio/mpeg",
+  "audio/x-wav": "audio/wav",
+  "audio/wave": "audio/wav",
+  "audio/vnd.wave": "audio/wav",
+  "audio/x-m4a": "audio/mp4",
+  "audio/m4a": "audio/mp4",
+};
+export const isMediaKind = (kind: DocumentKind): kind is "audio" | "video" => kind === "audio" || kind === "video";
 export const SUPPORTED_UPLOAD_MIME_TYPES = Object.keys(UPLOAD_TYPES);
 export const SUPPORTED_UPLOAD_EXTENSIONS = Object.values(UPLOAD_TYPES).flatMap((t) => t.ext);
 
@@ -57,7 +72,8 @@ export const SUPPORTED_UPLOAD_EXTENSIONS = Object.values(UPLOAD_TYPES).flatMap((
  * browser reports no type or a generic one (e.g. .md files often arrive as "").
  */
 export function resolveUploadType(filename: string, mimeType?: string): { mimeType: string; kind: DocumentKind } | null {
-  const mime = (mimeType ?? "").split(";")[0]!.trim().toLowerCase();
+  const reported = (mimeType ?? "").split(";")[0]!.trim().toLowerCase();
+  const mime = MIME_ALIASES[reported] ?? reported;
   if (UPLOAD_TYPES[mime]) return { mimeType: mime, kind: UPLOAD_TYPES[mime]!.kind };
   const ext = filename.toLowerCase().match(/\.[a-z0-9]+$/)?.[0];
   if (!ext) return null;

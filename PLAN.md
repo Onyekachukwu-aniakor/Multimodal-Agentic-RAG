@@ -146,6 +146,10 @@ Rules:
 - **Image:** `normalize` (`sharp`) → `caption` (Haiku) → `embed` → `finalize`
   - *As built (Phase 7):* PNG, JPEG and WebP. `parse-and-chunk` re-encodes with sharp (EXIF orientation, metadata stripped, transparency on white, ≤50 MP input) to `image.jpg` (≤1280 px; `mediaUrl` and `imageUrl`) and `thumb.webp` (≤320 px). One `image` chunk; Haiku writes the caption (its text version, fallback "Image: <filename>"); `gemini-embedding-2` embeds the JPEG.
 - **Audio / video:** `media/segment.requested` (media worker) → `transcribe-segments` (Gemini) → `embed-segments-batch-N` → `finalize`
+  - *As built (Phase 8):* MP3, WAV, M4A (`audio/mp4`), MP4 and MOV; up to `MAX_MEDIA_UPLOAD_MB` (200). `parse-and-chunk` checks the user's media allowance (`MAX_MEDIA_MINUTES` in total, default 60) and calls the worker's `segment-media` function with `step.invoke` (cross-app `referenceFunction`, 2 h timeout); it is never triggered by an event.
+  - The worker downloads the original once per container, probes it (ffprobe), refuses it if it's longer than the allowance left (`too_long`) or has no audio/video (`unreadable`), and cuts 60 s segments (`segmentBounds`: a tail under 15 s joins the last segment, so ≤ 75 s, under the ~80 s limit for video with audio in one `gemini-embedding-2` request). Steps of 10 segments: audio → mono 16 kHz MP3; video → ≤480p 15 fps H.264 MP4 + mono AAC, cut exactly (re-encoded), plus 3 keyframes (15/50/85 %) joined side by side into one JPEG strip (360 px high, `Chunk.imageUrl`, what Claude sees) and a WebP thumbnail. Then a best-effort playback copy (≤720p H.264/AAC MP4, or AAC M4A, faststart). All files go under `users/<userId>/docs/<documentId>/media/`, so the delete job removes them. The worker needs Blob only (no database).
+  - Back in the API: `store-segments` inserts one chunk per segment (`modality` audio/video, `startSec`/`endSec`, `mediaUrl` = the clip) and sets `Document.durationSec` and `playbackPathname`; if the document was deleted meanwhile, it removes the worker's files instead. `transcribe-batch-N` (4 at a time) sends each clip inline to the Flash model with a JSON schema `{ transcript, visual }`: the text version is the transcript (video: "Speech:" + "On screen:" description; audio: + "Sound:"), or "No speech in <file> at mm:ss." Embedding sends one clip per request (the model takes one audio/video per request), 4 in parallel per step.
+  - Stages: `segmenting` (no count), `transcribing` (done/total), `embedding`.
 
 Shared settings:
 - **Retries:** 3 per step. An `onFailure` handler sets `status: 'failed'` and saves the error.
@@ -201,6 +205,7 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 - When sending images to Claude, the server sends them as base64.
   - *As built (Phase 7):* the agent's history stores image *references* (an image block whose base64 data is `blob:<pathname>`), filled in with the bytes right before each Claude call (`graph/images.ts`). The checkpoint stays small, and the bytes are identical on every call (append-only history). Referenced images live under the thread's own prefix `users/<userId>/threads/<threadId>/` (`attachments/<uuid>.jpg` for images attached to questions, `context/<chunkId>.jpg` for copies of result pictures), so a conversation stays readable after a document is deleted. Deleting the thread (or the user) deletes the prefix.
   - Sources carry API paths, never blob pathnames: `thumbnailUrl: /media/<chunkId>/thumbnail`, `mediaUrl: /media/<chunkId>`. The browser fetches them with Axios as blobs (`useAuthedImage`).
+- *As built (Phase 8):* `POST /media/:chunkId/url` (a segment, with its `startSec`/`endSec`) and `POST /documents/:id/url` (a whole recording) return `{ url: /api/v1/play/<token>, expiresAt, mimeType, kind }`. The token is an HS256 JWT signed with `MEDIA_URL_SECRET` (audience `mrag-media`, so an access token isn't accepted and vice versa) naming the user and document, valid 5 minutes; the path holds no blob pathname. `GET /play/:token` checks it, finds the document (owner, not deleting) and streams the playback copy (or the original) with a single HTTP Range passed through to Blob storage (206 + `Content-Range`), `Accept-Ranges: bytes`, `Cache-Control: private, max-age=300`. Players re-fetch a URL when the old one stops working and resume at the same time.
 
 ## 9. Auth (JWT)
 
@@ -230,7 +235,9 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 | `GET` | `/api/v1/documents/:id/file` | Axios (blob) | Authenticated original file |
 | `DELETE` | `/api/v1/documents/:id` | Axios | Start deletion |
 | `GET` | `/api/v1/media/:chunkId` | Axios (blob) | Authenticated derived media |
-| `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players |
+| `POST` | `/api/v1/media/:chunkId/url` | Axios | Short-lived signed URL for audio/video players (a segment: `startSec`, `endSec`) |
+| `POST` | `/api/v1/documents/:id/url` | Axios | Same, for a whole audio/video document |
+| `GET` | `/api/v1/play/:token` | `<audio>`/`<video>` | The recording, with Range support; the 5-minute token in the path replaces the access token |
 | `POST` | `/api/v1/chat` | Axios | `{ message, images?, threadId?, documentIds? }` → `{ answer, sources[], threadId, messageId }`. `images`: up to 3 `{ mediaType, data /* base64 */ }`, ≤1 MB each |
 | `POST` | `/api/v1/chat/stream` | **fetch** | SSE: tokens, steps, `sources`, `done` |
 | `GET` | `/api/v1/threads` | Axios | List threads |
@@ -310,7 +317,12 @@ ANTHROPIC_API_KEY, GOOGLE_API_KEY, MONGODB_URI, BLOB_READ_WRITE_TOKEN
 INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY
 JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, MEDIA_URL_SECRET
 ACCESS_TOKEN_TTL=15m, REFRESH_TOKEN_TTL=30d
-EMBEDDING_DIMENSIONS=1536, MAX_UPLOAD_MB, MAX_MEDIA_MINUTES
+EMBEDDING_DIMENSIONS=1536, MAX_UPLOAD_MB, MAX_MEDIA_UPLOAD_MB, MAX_MEDIA_MINUTES
+GEMINI_FLASH_MODEL (optional)
+
+# Media worker
+BLOB_READ_WRITE_TOKEN, INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY, PORT (host-set; MEDIA_WORKER_PORT locally)
+FFMPEG_PATH, FFPROBE_PATH, MEDIA_WORK_DIR (optional)
 LANGSMITH_API_KEY (optional)
 
 # Web (Vite)
@@ -386,6 +398,15 @@ VITE_API_BASE_URL=/api/v1
      - **UI:** the composer attaches images (button or paste) with previews; sent questions show their images (local preview, then `GET /threads/:id/images/:imageId`). Source cards show thumbnails: an image opens full size in a lightbox, a page opens the PDF at that page. The library takes images, and the document page shows the image.
      - **Checked:** 95 API and 35 client tests; a local end-to-end run against real Claude, Gemini, Atlas and Blob (26/26: captions, rendering, media access, a chart read from its picture, `search_by_image` with an attachment, cleanup); and the UI driven in Edge (12/12).
 9. **Phase 8, audio and video:** media worker, transcription, timestamp citations, signed media URLs, players.
+   - *As built:*
+     - **Media worker** (`server/apps/media-worker`): a second Inngest app (`mrag-media-worker`), Express + `inngest/express` + ffmpeg, packaged by `Dockerfile` (Debian `ffmpeg`, build from the repo root). One function, `segment-media`, invoked by the API with `step.invoke`; details in section 6. It needs Blob and Inngest keys only. Not deployed yet: it needs a container host (Railway, Fly.io or Cloud Run) and its URL synced in Inngest Cloud.
+     - **Ingestion:** section 6. Per-file upload limit `MAX_MEDIA_UPLOAD_MB` (200), per-user total `MAX_MEDIA_MINUTES` (60).
+     - **Gemini resilience** (`packages/core/src/gemini.ts`): every call has a timeout (a request hung for 10+ minutes under load on 2026-12-22) and retries 429/503/timeouts briefly; budgets keep a step's worst case under Vercel's 300 s. Transcription falls back to `gemini-3.1-flash-lite` when the main Flash model is overloaded or out of quota (`gemini-3.7-flash` shared 3.8's free-tier quota). A used-up daily quota is not retried: the document fails with a plain message.
+     - **Agent:** source titles carry the time span (`talk.mp4, video 03:00–04:00`); the system prompt explains segments, keyframes and that result pictures don't come from the user; video results send their keyframe strip as the result picture; `search_by_image` accepts a video result's chunk id.
+     - **Playback:** section 8.
+     - **UI:** source cards for segments show the time span, a keyframe thumbnail (video) and "Play from mm:ss", which opens a player in the card at the segment's start. The document page plays the whole recording and shows its length and segment count. Library stages: "Splitting recording", "Transcribing". The upload zone takes .mp3, .wav, .m4a, .mp4, .mov.
+     - **Checked:** API 109, client 38, worker 6 (real ffmpeg), core 5 tests. Local end-to-end run against real Atlas, Blob, Gemini, Claude and the Inngest Dev Server (18/18): an 82 s MP4 (2 segments) and an M4A ingested; answers cite the right segment with timestamps; thumbnail and clip served; signed URL, Range 206, tampered token refused; cleanup. The UI driven in Edge (8/8): the document page plays and seeks the video and plays the audio; "Play from 01:00" in a source card plays from 60 s. Deployed 2026-12-22: the worker image built and runs on Railway (synced to Inngest Cloud as `mrag-media-worker`); production smoke test passed (an M4A ingested in 10 s, answer cited it with a time span, signed URL Range 206, tampered token 401, cleanup).
+     - **Known limits:** a free-tier Gemini key allows about 20 Flash requests a day, one per minute of recording, so real use needs a paid key. The worker cuts a file's segments one after another, and the playback copy is a single ffmpeg pass in one step, so long videos take minutes on a small container (locally, a 20 s M4A went through the worker in 8 s; the 82 s test video took several minutes, mostly uploading its files over a slow home connection).
 10. **Phase 9, quality:** evals covering each modality, LangSmith, tuning, optional hybrid search.
 11. **Phase 10, hardening:** `helmet`, rate limits, cost limits, testing refresh-token reuse detection, error handling, production deploy.
 

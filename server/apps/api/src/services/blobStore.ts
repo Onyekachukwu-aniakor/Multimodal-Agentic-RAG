@@ -20,8 +20,8 @@ export async function readBlob(pathnameOrUrl: string): Promise<Buffer> {
 }
 
 /** Opens a blob as a stream (for proxying downloads). Null if it doesn't exist. */
-export async function openBlob(pathnameOrUrl: string) {
-  return get(pathnameOrUrl, { access: ACCESS });
+export async function openBlob(pathnameOrUrl: string, opts: { headers?: Record<string, string> } = {}) {
+  return get(pathnameOrUrl, { access: ACCESS, ...opts });
 }
 
 /** Copies a blob inside the store (no download). */

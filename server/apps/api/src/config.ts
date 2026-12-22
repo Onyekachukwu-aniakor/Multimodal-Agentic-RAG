@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isMediaKind, type DocumentKind } from "@mrag/shared";
 
 const UNITS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
@@ -60,8 +61,18 @@ export function resetAuthConfig(): void {
   cached = undefined;
 }
 
-/** Largest upload accepted, from MAX_UPLOAD_MB (default 50). */
-export function maxUploadBytes(): number {
-  const mb = Number(process.env.MAX_UPLOAD_MB ?? 50);
-  return (Number.isFinite(mb) && mb > 0 ? mb : 50) * 1024 * 1024;
+function positiveNumber(raw: string | undefined, fallback: number): number {
+  const n = Number(raw ?? fallback);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Largest upload accepted: MAX_UPLOAD_MB (default 50), or MAX_MEDIA_UPLOAD_MB (default 200) for audio and video. */
+export function maxUploadBytes(kind?: DocumentKind): number {
+  const mb = kind && isMediaKind(kind) ? positiveNumber(process.env.MAX_MEDIA_UPLOAD_MB, 200) : positiveNumber(process.env.MAX_UPLOAD_MB, 50);
+  return mb * 1024 * 1024;
+}
+
+/** Audio and video a user may keep in total, from MAX_MEDIA_MINUTES (default 60). */
+export function maxMediaSeconds(): number {
+  return positiveNumber(process.env.MAX_MEDIA_MINUTES, 60) * 60;
 }

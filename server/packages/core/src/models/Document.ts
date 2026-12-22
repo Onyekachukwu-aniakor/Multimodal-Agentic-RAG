@@ -13,6 +13,9 @@ const documentSchema = new Schema(
     sizeBytes: { type: Number, required: true },
     durationSec: { type: Number },
     pageCount: { type: Number },
+    // Audio/video: private Blob pathname of the browser-friendly copy the players stream (unset: stream the original).
+    playbackPathname: { type: String },
+    playbackMimeType: { type: String },
     status: { type: String, enum: DOCUMENT_STATUSES, default: "uploaded", required: true },
     progress: {
       stage: { type: String, default: "queued" },
