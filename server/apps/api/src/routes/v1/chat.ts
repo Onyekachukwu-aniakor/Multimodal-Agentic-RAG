@@ -4,18 +4,21 @@ import { ChatRequestSchema, type ChatResponse } from "@mrag/shared";
 import { requireAuth } from "../../auth/middleware.js";
 import { AppError } from "../../http/errors.js";
 import { sseStream } from "../../http/sse.js";
+import { limits } from "../../http/rateLimit.js";
 import { withDb } from "../../http/withDb.js";
 import { runChat } from "../../services/chatRunner.js";
 import { flushTraces } from "../../services/tracing.js";
+import { meteredChat } from "../../services/usage.js";
 
 export const chatRouter = Router();
-chatRouter.use(requireAuth, withDb);
+chatRouter.use(requireAuth, withDb, limits.chat);
 
 /** Non-streaming chat (Axios): the agent searches the user's documents and answers with citations. */
 chatRouter.post("/", async (req, res) => {
   const input = ChatRequestSchema.parse(req.body);
   // Not cancellable: if the client leaves, the run still finishes and the turn is saved (waitUntil, see below).
-  const run = runChat(req.auth!.userId, input);
+  const userId = req.auth!.userId;
+  const run = meteredChat(userId, () => runChat(userId, input));
   // The function stays alive until the run is saved and its LangSmith trace is sent.
   waitUntil(run.catch(() => undefined).then(flushTraces));
   const body: ChatResponse = await run;
@@ -42,11 +45,14 @@ chatRouter.post("/stream", async (req, res) => {
 
   async function streamRun() {
     try {
-      const result = await runChat(req.auth!.userId, input, {
-        signal: abort.signal,
-        onStart: () => sse.open(),
-        onEvent: (event) => sse.send(event),
-      });
+      const userId = req.auth!.userId;
+      const result = await meteredChat(userId, () =>
+        runChat(userId, input, {
+          signal: abort.signal,
+          onStart: () => sse.open(),
+          onEvent: (event) => sse.send(event),
+        }),
+      );
       sse.send({ type: "sources", data: { sources: result.sources } });
       sse.send({ type: "done", data: { threadId: result.threadId, messageId: result.messageId, answer: result.answer } });
     } catch (err) {

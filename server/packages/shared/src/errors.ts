@@ -12,12 +12,14 @@ export const ErrorCode = z.enum([
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
-/** The error shape every endpoint returns: `{ error: { code, message, fieldErrors? } }`. */
+/** The error shape every endpoint returns: `{ error: { code, message, fieldErrors?, requestId? } }`. */
 export const ApiErrorSchema = z.object({
   error: z.object({
     code: ErrorCode,
     message: z.string(),
     fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+    /** On unexpected (500) errors: the id the server logged the error under. */
+    requestId: z.string().optional(),
   }),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;

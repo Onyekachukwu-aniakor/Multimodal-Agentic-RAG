@@ -11,12 +11,14 @@ import { requireAuth } from "../../auth/middleware.js";
 import { maxUploadBytes } from "../../config.js";
 import { AppError } from "../../http/errors.js";
 import { objectIdParam } from "../../http/params.js";
+import { limits } from "../../http/rateLimit.js";
 import { withDb } from "../../http/withDb.js";
 import { inngest } from "../../jobs/client.js";
 import { DELETE_REQUESTED, INGEST_REQUESTED } from "../../jobs/events.js";
 import { sendBlob } from "../../http/sendBlob.js";
 import { uploadPrefix } from "../../services/blobStore.js";
 import { mediaUrlFor } from "../../services/mediaService.js";
+import { assertUploadAllowed, recordUpload } from "../../services/usage.js";
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth, withDb);
@@ -29,7 +31,7 @@ async function findOwned(userId: string, id: unknown) {
 }
 
 /** Registers a file the browser just uploaded to Blob and starts ingestion. */
-documentsRouter.post("/", async (req, res) => {
+documentsRouter.post("/", limits.upload, async (req, res) => {
   const userId = req.auth!.userId;
   const input = CreateDocumentRequestSchema.parse(req.body);
   if (!input.pathname.startsWith(uploadPrefix(userId)) || input.pathname.includes("..")) {
@@ -48,6 +50,7 @@ documentsRouter.post("/", async (req, res) => {
   const type = resolveUploadType(input.filename, blob.contentType);
   if (!type) throw new AppError("VALIDATION_ERROR", "This file type isn't supported yet");
   if (blob.size > maxUploadBytes(type.kind)) throw new AppError("PAYLOAD_TOO_LARGE", "File is too large");
+  await assertUploadAllowed(userId, blob.size);
 
   const doc = await DocumentModel.create({
     userId,
@@ -58,6 +61,7 @@ documentsRouter.post("/", async (req, res) => {
     blobPathname: blob.pathname,
     sizeBytes: blob.size,
   });
+  await recordUpload(userId, blob.size);
   try {
     await inngest.send({ name: INGEST_REQUESTED, data: { documentId: doc._id.toString(), userId } });
   } catch (err) {
@@ -105,6 +109,13 @@ documentsRouter.delete("/:id", async (req, res) => {
   const userId = req.auth!.userId;
   const doc = await findOwned(userId, req.params.id);
   await DocumentModel.updateOne({ _id: doc._id }, { $set: { status: "deleting" } });
-  await inngest.send({ name: DELETE_REQUESTED, data: { documentId: doc._id.toString(), userId } });
+  try {
+    await inngest.send({ name: DELETE_REQUESTED, data: { documentId: doc._id.toString(), userId } });
+  } catch (err) {
+    // Nothing will delete it: put it back as it was, so it stays visible and can be deleted again.
+    console.error("Failed to queue deletion", err);
+    await DocumentModel.updateOne({ _id: doc._id, status: "deleting" }, { $set: { status: doc.status } });
+    throw new AppError("INTERNAL_ERROR", "Couldn't delete the document right now. Please try again in a moment.");
+  }
   res.status(202).json({ document: toDocumentDto({ ...doc.toObject(), status: "deleting" }) });
 });

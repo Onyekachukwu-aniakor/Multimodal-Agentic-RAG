@@ -139,6 +139,31 @@ describe("refresh", () => {
     expect(statuses).toContain(401);
   });
 
+  it("ends a thief's session too: when a stolen token is used first, the real user's next refresh revokes the family", async () => {
+    const stolen = refreshCookie(await register());
+    const thief = refreshCookie(await refresh(stolen)); // the thief refreshes first and gets a working token
+    expect(thief).toBeDefined();
+    expect((await refresh(stolen)).status).toBe(401); // the real user presents the (now used) token
+    expect((await refresh(thief)).status).toBe(401); // the thief's token died with the family
+  });
+
+  it("revokes only the reused session's family: the user's other sign-ins keep working", async () => {
+    const laptop = refreshCookie(await register());
+    const phone = refreshCookie(await request(app).post("/api/v1/auth/login").send(alice));
+    const laptop2 = refreshCookie(await refresh(laptop));
+    expect((await refresh(laptop)).status).toBe(401); // reuse on the laptop session
+    expect((await refresh(laptop2)).status).toBe(401);
+    expect((await refresh(phone)).status).toBe(200);
+  });
+
+  it("refuses an expired refresh token without revoking anything else", async () => {
+    const cookie = refreshCookie(await register());
+    await RefreshToken.updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    const res = await refresh(cookie);
+    expect(res.status).toBe(401);
+    expect(setCookies(res).join()).toMatch(/mrag_rt=;/); // the stale cookie is cleared
+  });
+
   it("returns 401 without a cookie", async () => {
     expect((await refresh(undefined)).status).toBe(401);
   });

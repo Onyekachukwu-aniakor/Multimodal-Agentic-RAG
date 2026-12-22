@@ -13,6 +13,7 @@ import { burnPasswordCheck, hashPassword, verifyPassword } from "../../auth/pass
 import { issueRefreshToken, revokeRefreshToken, rotateRefreshToken } from "../../auth/refreshTokens.js";
 import { signAccessToken } from "../../auth/tokens.js";
 import { AppError } from "../../http/errors.js";
+import { limits } from "../../http/rateLimit.js";
 import { withDb } from "../../http/withDb.js";
 
 export const authRouter = Router();
@@ -29,7 +30,7 @@ async function sendSession(res: Response, user: PublicUser, refreshToken: string
   res.status(status).json(body);
 }
 
-authRouter.post("/register", async (req, res) => {
+authRouter.post("/register", limits.register, async (req, res) => {
   const input = RegisterRequestSchema.parse(req.body);
   if (await User.exists({ email: input.email })) {
     throw new AppError("CONFLICT", "An account with this email already exists", {
@@ -56,7 +57,7 @@ authRouter.post("/register", async (req, res) => {
   await sendSession(res, toPublicUser(created), token, 201);
 });
 
-authRouter.post("/login", async (req, res) => {
+authRouter.post("/login", limits.login, limits.loginFailures, async (req, res) => {
   const input = LoginRequestSchema.parse(req.body);
   const user = await User.findOne({ email: input.email }).select("+passwordHash");
   if (!user) {
@@ -69,7 +70,7 @@ authRouter.post("/login", async (req, res) => {
   await sendSession(res, toPublicUser(user), token);
 });
 
-authRouter.post("/refresh", requireTrustedOrigin, async (req, res) => {
+authRouter.post("/refresh", limits.session, requireTrustedOrigin, async (req, res) => {
   const presented: unknown = req.cookies?.[REFRESH_COOKIE];
   if (typeof presented !== "string" || !presented) {
     throw new AppError("UNAUTHORIZED", "No active session");
@@ -88,7 +89,7 @@ authRouter.post("/refresh", requireTrustedOrigin, async (req, res) => {
   }
 });
 
-authRouter.post("/logout", requireTrustedOrigin, async (req, res) => {
+authRouter.post("/logout", limits.session, requireTrustedOrigin, async (req, res) => {
   const presented: unknown = req.cookies?.[REFRESH_COOKIE];
   if (typeof presented === "string" && presented) await revokeRefreshToken(presented);
   clearRefreshCookie(res);

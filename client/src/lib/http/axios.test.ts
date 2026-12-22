@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { server, testUser } from "../../test/server";
-import { api, refreshSession, setAuthFailureHandler } from "./axios";
+import { api, REFRESH_LOCK, refreshSession, setAuthFailureHandler } from "./axios";
 import { tokenStore } from "./tokenStore";
 
 const unauthorized = () => HttpResponse.json({ error: { code: "UNAUTHORIZED", message: "expired" } }, { status: 401 });
@@ -41,6 +41,32 @@ describe("axios 401 handling", () => {
     expect(a.accessToken).toBe("fresh");
     expect(b).toEqual(a);
     expect(calls.refresh).toBe(1);
+  });
+
+  it("refreshes inside a lock shared by all tabs, so another tab's refresh finishes first", async () => {
+    const calls = setup();
+    // A minimal Web Locks: one holder per name, the rest wait in order.
+    const queues = new Map<string, Promise<unknown>>();
+    const request = vi.fn((name: string, fn: () => Promise<unknown>) => {
+      const run = (queues.get(name) ?? Promise.resolve()).then(fn);
+      queues.set(name, run.catch(() => undefined));
+      return run;
+    });
+    vi.stubGlobal("navigator", { ...navigator, locks: { request } });
+    try {
+      // "Another tab" holds the lock until we release it.
+      let release!: () => void;
+      void navigator.locks.request(REFRESH_LOCK, () => new Promise<void>((r) => (release = r)));
+      const refreshed = refreshSession();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(calls.refresh).toBe(0); // waiting for the other tab
+      release();
+      expect((await refreshed).accessToken).toBe("fresh");
+      expect(calls.refresh).toBe(1);
+      expect(request).toHaveBeenCalledWith(REFRESH_LOCK, expect.any(Function));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("when the refresh fails: clears the token, signals logout, and rejects with the original 401", async () => {

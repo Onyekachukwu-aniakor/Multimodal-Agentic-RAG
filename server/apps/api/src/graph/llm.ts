@@ -9,6 +9,7 @@ import type { Source, TranscriptMessage } from "@mrag/shared";
 import { ragSettings } from "../config.js";
 import { sourceTitle } from "../services/chatService.js";
 import { langsmith } from "../services/tracing.js";
+import { recordClaudeUsage } from "../services/usage.js";
 import { AGENT_SYSTEM, CHECKER_SYSTEM, GRADER_SYSTEM, IMAGE_SEARCH_TOOL, REWRITER_SYSTEM, SEARCH_TOOL } from "./prompts.js";
 
 export const AGENT_MODEL = "claude-sonnet-5-5";
@@ -63,6 +64,7 @@ export async function callAgent(messages: AgentMessage[], opts: AgentCallOptions
   );
   if (opts.onText) stream.on("text", opts.onText);
   const res = await stream.finalMessage();
+  recordClaudeUsage(res.usage);
   return { content: res.content, stopReason: res.stop_reason };
 }
 
@@ -84,6 +86,7 @@ async function helper<T extends z.ZodType>(system: string, user: string | Conten
       system,
       messages: [{ role: "user", content: user }],
     });
+    recordClaudeUsage(res.usage);
     if (res.stop_reason === "refusal") return null;
     return (res.parsed_output as z.infer<T> | null) ?? null;
   } catch (err) {

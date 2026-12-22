@@ -75,7 +75,7 @@ user message (text and/or image)
 | PDF page images | `unpdf` / `pdfjs-dist` |
 | Image processing | `sharp` |
 | Auth | `jose` (JWT), `@node-rs/argon2` |
-| Security | `helmet`, `express-rate-limit` (shared store), `cookie-parser` |
+| Security | `helmet`, `express-rate-limit` (MongoDB-backed shared store), `cookie-parser`; daily cost limits (`Usage`) |
 | Observability | LangSmith (optional tracing of each chat run, with user ratings attached) + `pino` |
 | Testing | Vitest + Supertest, plus an eval script (`tests/evals`) |
 
@@ -217,7 +217,8 @@ Indexes (`scripts/create-indexes.ts`, because Mongoose doesn't manage Atlas sear
 - **Passwords:** argon2.
 - **Same origin:** `/api/*` is rewritten to the API project, so there's no CORS. The refresh and logout endpoints check the `Origin` header.
 - **`requireAuth`** on every `/api/v1/*` route except register, login, refresh and health. `/api/inngest` is verified with `INNGEST_SIGNING_KEY`.
-- **Rate limits:** strict on login and register, per user on chat and uploads.
+- **Rate limits:** strict on login and register, per user on chat and uploads (values and store: Phase 10 in §13).
+- **Several tabs:** the client refreshes inside a Web Locks lock shared by all tabs, so two tabs loading together don't send the same refresh token at once (which reuse detection would punish).
 
 ## 10. REST API (Express)
 
@@ -324,7 +325,10 @@ GEMINI_FLASH_MODEL (optional)
 BLOB_READ_WRITE_TOKEN, INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY, PORT (host-set; MEDIA_WORKER_PORT locally)
 FFMPEG_PATH, FFPROBE_PATH, MEDIA_WORK_DIR (optional)
 LANGSMITH_TRACING, LANGSMITH_API_KEY, LANGSMITH_PROJECT (optional; API only)
+LANGSMITH_ENDPOINT (optional; for LangSmith's EU or AWS site)
 RETRIEVAL_MODE=hybrid|vector, RETRIEVAL_TOP_K=8, AGENT_EFFORT=low, HELPER_EFFORT=low (API, optional)
+DAILY_CHAT_LIMIT=100, DAILY_TOKEN_LIMIT=3000000, APP_DAILY_TOKEN_LIMIT=30000000, DAILY_UPLOAD_LIMIT=50, DAILY_UPLOAD_MB=2000 (API, optional; 0/off = none)
+RATE_LIMITS (API, optional; `off` disables rate limiting)
 
 # Web (Vite)
 VITE_API_BASE_URL=/api/v1
@@ -374,7 +378,7 @@ VITE_API_BASE_URL=/api/v1
      - **Graph state across turns:** the agent `messages`, the `results` that citations index into, and a display `transcript` (`{ id, role, content, sources?, createdAt }`) carry over. Per-run fields are reset by a `prepare` node, which also repairs a history a crashed run could leave invalid (a dangling `tool_use`, or a trailing `system` note). A `finish` node appends the user and assistant turns to the transcript.
      - **Thread size:** at most 25 questions per thread (409, "start a new conversation"). This bounds context and checkpoint size (MongoDB's 16 MB document limit).
      - **Streaming:** `POST /chat/stream` runs the same graph with `streamMode: ["custom", "values"]`. Nodes emit `step` and `token` events through `config.writer`, and the agent turn uses `messages.stream()`. There's a 15-second heartbeat comment, and a client disconnect aborts the run (nothing is saved).
-       - On Vercel the disconnect does **not** reach the Express function (tested 2026-12-21 on production, direct and through the web rewrite): the run finishes and its turn is saved, typically within seconds. The client stops reading either way. `server/apps/api/vercel.json` sets `supportsCancellation: true` (Vercel's opt-in, documented for Web `Request.signal` handlers) and both chat routes register their run with `waitUntil`, so if Vercel does start cancelling, the cleanup (unlock, rollback) still finishes. Revisit in Phase 10 (cost limits).
+       - On Vercel the disconnect does **not** reach the Express function (tested 2026-12-21 on production, direct and through the web rewrite): the run finishes and its turn is saved, typically within seconds. The client stops reading either way. `server/apps/api/vercel.json` sets `supportsCancellation: true` (Vercel's opt-in, documented for Web `Request.signal` handlers) and both chat routes register their run with `waitUntil`, so if Vercel does start cancelling, the cleanup (unlock, rollback) still finishes. Revisit in Phase 10 (cost limits). *Phase 10:* such runs are counted in the daily usage like any other (see Phase 10).
      - **Fallbacks:** after a mid-stream fallback, the thinking and `tool_use` blocks before the last `fallback` block are not echoed into history, per the API rules.
      - **Client:** `lib/http/stream.ts` reads SSE with `fetch` and the shared `tokenStore`; on a 401 it runs the same single-flight `refreshSession()` as Axios, then retries once. The Axios `fetch` adapter was not adopted.
      - **Thread endpoints:** `GET/DELETE /threads/:id` and `GET /threads`. Deleting removes the checkpoints too.
@@ -420,6 +424,14 @@ VITE_API_BASE_URL=/api/v1
      - **Checked:** API 125, client 38, worker 6, core 5 tests; tracing run with an invalid LangSmith key (answers unaffected, the rejected uploads only logged). Real traces checked locally (2026-12-22): 3 questions (document, video, receipt photo) each arrived as one "chat" trace with its graph nodes, Claude calls (4–5, token counts) and retriever hits, and a `user_rating` feedback attached. The account is on LangSmith's AWS site, so `LANGSMITH_ENDPOINT=https://aws.api.smith.langchain.com` is needed (the default US address answers 403). Production tracing is on (2026-12-22): `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` (sensitive) and `LANGSMITH_ENDPOINT` set on the Vercel API project, production only; a live chat arrived as a "chat" trace and its thumbs-up as `user_rating=1`. Turn it off by setting `LANGSMITH_TRACING=false` and redeploying. The positional `createFeedback(runId, key, …)` form still works but is deprecated in langsmith 0.16 in favour of passing `sessionId`.
      - **Known limits:** the set is small (24 questions, 11 chunks), so it catches regressions and big differences, not small ones; runs vary a little because the models do (run a case a few times before trusting a single failure). The eval user and its documents live in the production database. Hybrid search needs the `chunk_text` Atlas Search index (`create-indexes`).
 11. **Phase 10, hardening:** `helmet`, rate limits, cost limits, testing refresh-token reuse detection, error handling, production deploy.
+   - *As built:*
+     - **Security headers:** the API uses `helmet` with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (it only returns JSON and files) and `Cross-Origin-Resource-Policy: same-origin`. The web app's pages get headers from `client/vercel.json` (not the `/api` rewrite): a CSP allowing only its own scripts and styles, `data:`/`blob:` images, `blob:` media and `https://vercel.com` (browser uploads to Vercel Blob), plus `nosniff`, `X-Frame-Options: DENY`, a referrer policy, a permissions policy and `Cross-Origin-Opener-Policy: same-origin`. The client sets Zod's `jitless` (`src/zodConfig.ts`): its `Function("")` probe was the only CSP violation.
+     - **Rate limits** (`http/rateLimit.ts`): `express-rate-limit` with a MongoDB store (`RateLimit` collection, one fixed window per key, TTL-deleted), so all Vercel instances share the counters; a store error lets the request through. 429s use the API's error shape plus `Retry-After` and `RateLimit` headers. Per IP: all of `/api/v1` 600/min, login 20/15 min, register 5/hour, refresh and logout 60/15 min. Failed logins per account (email) 10/15 min. Per user: chat 10/min, uploads 100 requests/10 min (two per file). Client IPs come from Vercel's `X-Forwarded-For` (`trust proxy` 1). `RATE_LIMITS=off` turns them off (the test suite does, except in their own tests).
+     - **Cost limits** (`services/usage.ts`, `Usage` collection, one row per user and UTC day plus an app-wide `_all` row, kept 35 days): both chat routes run the agent through `meteredChat()`, which refuses with 429 when the user is over today's questions or Claude tokens, or the app is over its daily token budget. Every Claude response in a metered run reports its usage (`recordClaudeUsage()` in `llm.ts`, through `AsyncLocalStorage`); the total, and the question if Claude ran, are added when the run ends, also when it fails or the client has left (on Vercel the run finishes anyway, so abandoned runs are counted too). Uploads are checked at `POST /uploads/token` and `POST /documents` and counted at registration. Ingestion's own Claude calls (captions) are bounded by the upload limits, not metered. The eval runner calls `runChat()` directly and isn't metered.
+     - **Refresh-token reuse:** new server tests: a thief who refreshes first is cut off when the real user's next refresh revokes the family; reuse revokes only that family (other sign-ins keep working); an expired token is refused and its cookie cleared. Testing on production found a real problem: two tabs reloading at the same moment sent the same refresh token, so one was treated as reuse and the session ended in both. Fixed in the client with a Web Locks lock around `refreshSession()` (`REFRESH_LOCK`), with a test; the server stays strict.
+     - **Error handling:** malformed JSON is a 400 and an oversized body a 413 (both were 500s), in the error shape. Unexpected errors are logged with a reference (Vercel's request id) and the method and path (signed `/play` tokens redacted), and the user gets only `Something went wrong ... reference <id>` (`requestId` in the error body). A failed queueing of a document deletion (Inngest unreachable) used to leave the document stuck as `deleting`; it now restores its status and asks the user to try again.
+     - **Checked:** API 143, client 39, worker 6, core 5 tests; typecheck, lint, build. Browser check in Edge against the built web app served with `vercel.json`'s headers and the new API (10/10): CSP header present and no violations; a streamed answer, counted in `Usage` (+11.6k tokens); video plays; image preview; a PDF opens in a new tab; a file uploads to Blob; two tabs reloading together three times stay signed in.
+     - **Known limits:** limits overshoot slightly under concurrency (checked before a run, counted after; the per-minute chat limit bounds it). Access tokens stay valid until they expire (15 min) after logout or a revoked family. Losing a refresh response (network drop) still ends the session at the next refresh, by design of reuse detection.
 
 **MVP line:** after Phase 7 (text + PDF + images).
 

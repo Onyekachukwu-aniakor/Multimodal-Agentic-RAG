@@ -170,4 +170,17 @@ describe("documents", () => {
     expect(list.documents).toHaveLength(0);
     expect((await request(app).delete(`/api/v1/documents/${document.id}`).set("Authorization", await auth(bob))).status).toBe(404);
   });
+
+  it("keeps the document (not stuck as deleting) when the cleanup job can't be queued", async () => {
+    const { document } = DocumentResponseSchema.parse((await createDoc(alice)).body);
+    send.mockRejectedValueOnce(new Error("Inngest unreachable"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const a = await auth(alice);
+    const del = await request(app).delete(`/api/v1/documents/${document.id}`).set("Authorization", a);
+    log.mockRestore();
+    expect(del.status).toBe(500);
+    expect(ApiErrorSchema.parse(del.body).error.message).toMatch(/try again/i);
+    expect((await DocumentModel.findById(document.id).lean())?.status).toBe(document.status);
+    expect((await request(app).delete(`/api/v1/documents/${document.id}`).set("Authorization", a)).status).toBe(202);
+  });
 });

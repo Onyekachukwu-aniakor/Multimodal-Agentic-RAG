@@ -26,14 +26,30 @@ export function endSession(): void {
   onAuthFailure();
 }
 
+/** The Web Locks lock that makes tabs of the app refresh one after another. */
+export const REFRESH_LOCK = "mrag-auth-refresh";
+
+/**
+ * Runs `fn` holding a lock shared by every tab of the app (Web Locks), so only one tab refreshes at a time.
+ * Without it, two tabs loading together send the same refresh cookie at once: the server takes that as token
+ * reuse and ends the session in both (seen on production, 2026-12-22). The next tab waits, then sends the cookie
+ * the first refresh just set. Browsers without Web Locks run `fn` directly.
+ */
+function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request(REFRESH_LOCK, fn) : fn();
+}
+
 /**
  * Exchanges the refresh cookie for a new access token.
- * Only ONE request runs at a time: every caller that arrives while it's in flight gets the
- * same promise. Parallel refreshes would trip the server's reuse detection and log the user out.
+ * Only ONE request runs at a time: every caller in this tab that arrives while it's in flight gets the
+ * same promise, and other tabs wait for the lock. Parallel refreshes would trip the server's reuse
+ * detection and log the user out.
  */
 export function refreshSession(): Promise<AuthResponse> {
-  refreshInFlight ??= axios
-    .post(`${API_BASE_URL}/auth/refresh`, null, { withCredentials: true, timeout: TIMEOUT_MS })
+  refreshInFlight ??= withRefreshLock(() =>
+    axios.post(`${API_BASE_URL}/auth/refresh`, null, { withCredentials: true, timeout: TIMEOUT_MS }),
+  )
     .then((res) => {
       const session = AuthResponseSchema.parse(res.data);
       tokenStore.set(session.accessToken);

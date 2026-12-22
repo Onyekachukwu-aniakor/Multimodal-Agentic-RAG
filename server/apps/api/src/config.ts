@@ -101,3 +101,30 @@ export function ragSettings(): { retrievalMode: RetrievalMode; topK: number; age
     helperEffort: oneOf(process.env.HELPER_EFFORT, EFFORTS, "low"),
   };
 }
+
+/** A daily limit from env: a positive number, or `0`/`off` for no limit. */
+function dailyLimit(raw: string | undefined, fallback: number): number {
+  const v = raw?.trim().toLowerCase();
+  if (v === "0" || v === "off") return Infinity;
+  return positiveNumber(v, fallback);
+}
+
+/**
+ * Daily cost limits (UTC days), read on every call. Defaults fit a small app on paid API keys:
+ * - DAILY_CHAT_LIMIT: questions per user (100).
+ * - DAILY_TOKEN_LIMIT: Claude tokens per user, input + output (3,000,000; a question uses about 12–20k).
+ * - APP_DAILY_TOKEN_LIMIT: Claude tokens for the whole app (30,000,000), a ceiling on the day's bill.
+ * - DAILY_UPLOAD_LIMIT / DAILY_UPLOAD_MB: files and megabytes registered per user (50 files, 2,000 MB).
+ */
+export function usageLimits() {
+  return {
+    chatsPerDay: dailyLimit(process.env.DAILY_CHAT_LIMIT, 100),
+    tokensPerDay: dailyLimit(process.env.DAILY_TOKEN_LIMIT, 3_000_000),
+    appTokensPerDay: dailyLimit(process.env.APP_DAILY_TOKEN_LIMIT, 30_000_000),
+    uploadsPerDay: dailyLimit(process.env.DAILY_UPLOAD_LIMIT, 50),
+    uploadBytesPerDay: dailyLimit(process.env.DAILY_UPLOAD_MB, 2_000) * 1024 * 1024,
+  };
+}
+
+/** Rate limits are on unless RATE_LIMITS=off (the test suite turns them off, except in their own tests). */
+export const rateLimitsEnabled = () => process.env.RATE_LIMITS?.trim().toLowerCase() !== "off";

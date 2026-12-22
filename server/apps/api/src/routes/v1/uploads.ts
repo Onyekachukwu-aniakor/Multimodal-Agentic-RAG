@@ -5,10 +5,13 @@ import { resolveUploadType, SUPPORTED_UPLOAD_EXTENSIONS, UploadTokenRequestSchem
 import { requireAuth } from "../../auth/middleware.js";
 import { maxUploadBytes } from "../../config.js";
 import { AppError } from "../../http/errors.js";
+import { limits } from "../../http/rateLimit.js";
+import { withDb } from "../../http/withDb.js";
 import { uploadPrefix } from "../../services/blobStore.js";
+import { assertUploadAllowed } from "../../services/usage.js";
 
 export const uploadsRouter = Router();
-uploadsRouter.use(requireAuth);
+uploadsRouter.use(requireAuth, withDb, limits.upload);
 
 /** Keeps the original name readable in the blob path without allowing path tricks. */
 function safeName(filename: string): string {
@@ -33,6 +36,7 @@ uploadsRouter.post("/token", async (req, res) => {
   if (input.sizeBytes > max) {
     throw new AppError("PAYLOAD_TOO_LARGE", `Files can be at most ${Math.round(max / 1024 / 1024)} MB`);
   }
+  await assertUploadAllowed(req.auth!.userId, input.sizeBytes);
 
   const pathname = `${uploadPrefix(req.auth!.userId)}${crypto.randomUUID()}/${safeName(input.filename)}`;
   const clientToken = await generateClientTokenFromReadWriteToken({
