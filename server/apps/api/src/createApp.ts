@@ -1,11 +1,16 @@
-import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
-import helmet from "helmet";
+import express, { type Express, type RequestHandler } from "express";
+import * as helmetModule from "helmet";
+import type { HelmetOptions } from "helmet";
 import { serve } from "inngest/express";
 import { inngest, functions } from "./jobs/index.js";
 import { v1Router } from "./routes/v1/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
 import { limits } from "./http/rateLimit.js";
+
+// Vercel type-checks functions with CommonJS resolution, where helmet's default import isn't callable
+// (TS2349); take the function from the module object, which works under both module systems.
+const helmet = ((helmetModule as { default?: unknown }).default ?? helmetModule) as (options?: HelmetOptions) => RequestHandler;
 
 /** Adds middleware, routes and error handling to an Express app. */
 export function configureApp(app: Express): Express {
