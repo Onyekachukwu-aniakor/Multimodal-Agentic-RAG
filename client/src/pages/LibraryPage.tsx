@@ -43,7 +43,7 @@ export function LibraryPage() {
                   type="button"
                   aria-pressed={kind === f.value}
                   onClick={() => setKind(f.value)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium ${kind === f.value ? "bg-slate-900 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${kind === f.value ? "bg-brand-600 text-white" : "bg-surface text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}
                 >
                   {f.label}
                 </button>
@@ -58,7 +58,7 @@ export function LibraryPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by name…"
-              className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500"
+              className="w-56 rounded-lg border border-slate-300 bg-surface px-3 py-1.5 text-sm outline-none focus:border-brand-500"
             />
           </div>
 
@@ -75,7 +75,7 @@ export function LibraryPage() {
               Couldn't load your documents: {toClientError(documents.error).message}
             </p>
           ) : all.length === 0 ? (
-            <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">No documents yet. Upload one to get started.</p>
+            <p className="rounded-2xl border border-slate-200 bg-surface px-4 py-8 text-center text-sm text-slate-500">No documents yet. Upload one to get started.</p>
           ) : shown.length === 0 ? (
             <p className="text-sm text-slate-500">No documents match.</p>
           ) : (

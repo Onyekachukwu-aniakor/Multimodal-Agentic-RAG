@@ -15,7 +15,7 @@ type Output = z.output<typeof LoginRequestSchema>;
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const from = (useLocation().state as { from?: string } | null)?.from ?? "/";
+  const from = (useLocation().state as { from?: string } | null)?.from ?? "/chat";
   const {
     register,
     handleSubmit,
@@ -35,21 +35,22 @@ export function LoginPage() {
   return (
     <AuthLayout
       title="Welcome back"
-      subtitle="Log in to search across your documents, images and media."
+      subtitle="Log in to keep asking your files."
+      tagline="Answers you can trace back to the source."
       footer={
         <>
-          No account?{" "}
-          <Link to="/register" className="font-semibold text-brand-600 hover:text-brand-700">
-            Create one
+          New here?{" "}
+          <Link to="/register" className="font-semibold text-brand-ink hover:text-brand-ink-strong">
+            Create an account
           </Link>
         </>
       }
     >
-      <form onSubmit={onSubmit} noValidate className="space-y-4">
+      <form onSubmit={onSubmit} noValidate className="space-y-5">
         <FormError message={errors.root?.server?.message} />
-        <TextField label="Email" type="email" autoComplete="email" error={errors.email?.message} {...register("email")} />
-        <TextField label="Password" type="password" autoComplete="current-password" error={errors.password?.message} {...register("password")} />
-        <Button type="submit" loading={isSubmitting} className="w-full">
+        <TextField label="Email" type="email" size="lg" placeholder="you@example.com" autoComplete="email" error={errors.email?.message} {...register("email")} />
+        <TextField label="Password" type="password" size="lg" placeholder="Your password" autoComplete="current-password" error={errors.password?.message} {...register("password")} />
+        <Button type="submit" size="lg" loading={isSubmitting} className="w-full">
           Log in
         </Button>
       </form>

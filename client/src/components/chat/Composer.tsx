@@ -81,7 +81,7 @@ export function Composer({
   }
 
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-slate-300 bg-white p-2 shadow-sm focus-within:border-brand-500">
+    <form onSubmit={submit} className="rounded-2xl border border-slate-300 bg-surface p-2 shadow-sm focus-within:border-brand-500">
       {(images.length > 0 || preparing > 0) && (
         <ul className="mb-2 flex flex-wrap gap-2 px-1" aria-label="Attached images">
           {images.map((img, i) => (
@@ -91,7 +91,7 @@ export function Composer({
                 type="button"
                 onClick={() => remove(i)}
                 aria-label={`Remove ${img.name}`}
-                className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-slate-700 text-xs text-white hover:bg-slate-900"
+                className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-brand-600 text-xs text-white hover:bg-brand-700"
               >
                 ×
               </button>

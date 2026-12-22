@@ -61,7 +61,7 @@ function ThreadView({ threadId, scope, onScopeChange }: { threadId: string; scop
     return (
       <div className="p-8 text-center">
         <p className="text-sm text-slate-600">{err.code === "NOT_FOUND" ? "This conversation doesn't exist any more." : err.message}</p>
-        <Link to="/chat" className="mt-2 inline-block text-sm font-medium text-brand-600 hover:underline">
+        <Link to="/chat" className="mt-2 inline-block text-sm font-medium text-brand-ink hover:underline">
           Start a new conversation
         </Link>
       </div>
@@ -86,7 +86,7 @@ function Welcome() {
             : "You have no documents ready yet."}
       </p>
       {!documents.isPending && ready === 0 && (
-        <Link to="/library" className="mt-4 inline-block text-sm font-semibold text-brand-600 hover:underline">
+        <Link to="/library" className="mt-4 inline-block text-sm font-semibold text-brand-ink hover:underline">
           Upload documents in the Library
         </Link>
       )}

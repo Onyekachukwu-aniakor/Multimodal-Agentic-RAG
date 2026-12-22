@@ -18,10 +18,10 @@ export function ProtectedRoute() {
   return <Outlet />;
 }
 
-/** Login and register: signed-in users are sent to the app. */
+/** Home, login and register: signed-in users are sent to the app. */
 export function GuestRoute() {
   const { status } = useAuth();
   if (status === "loading") return <FullPageSpinner />;
-  if (status === "authenticated") return <Navigate to="/" replace />;
+  if (status === "authenticated") return <Navigate to="/chat" replace />;
   return <Outlet />;
 }

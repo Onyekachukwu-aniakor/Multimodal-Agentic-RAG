@@ -34,7 +34,7 @@ export function ScopePicker({ value, onChange }: { value: string[]; onChange: (i
         <span aria-hidden>▾</span>
       </button>
       {open && (
-        <div className="absolute bottom-full left-0 z-10 mb-1 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+        <div className="absolute bottom-full left-0 z-10 mb-1 w-72 rounded-xl border border-slate-200 bg-surface p-2 shadow-lg">
           <fieldset>
             <legend className="px-2 py-1 text-xs font-semibold text-slate-500">Only search these documents</legend>
             {ready.length === 0 && <p className="px-2 py-1 text-xs text-slate-400">No ready documents yet.</p>}
@@ -48,7 +48,7 @@ export function ScopePicker({ value, onChange }: { value: string[]; onChange: (i
             </div>
           </fieldset>
           {value.length > 0 && (
-            <button type="button" onClick={() => onChange([])} className="mt-1 w-full rounded-md px-2 py-1.5 text-left text-xs font-medium text-brand-600 hover:bg-slate-50">
+            <button type="button" onClick={() => onChange([])} className="mt-1 w-full rounded-md px-2 py-1.5 text-left text-xs font-medium text-brand-ink hover:bg-slate-50">
               Search all documents
             </button>
           )}

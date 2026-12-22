@@ -25,7 +25,7 @@ export function UploadZone({ items, onFiles, onDismiss }: { items: UploadItem[];
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
-          over ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-white"
+          over ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-surface"
         }`}
       >
         <p className="text-sm font-medium text-slate-700">Drop files here to upload</p>
@@ -51,7 +51,7 @@ export function UploadZone({ items, onFiles, onDismiss }: { items: UploadItem[];
       {items.length > 0 && (
         <ul className="mt-3 space-y-2" aria-label="Uploads">
           {items.map((item) => (
-            <li key={item.key} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <li key={item.key} className="rounded-lg border border-slate-200 bg-surface px-3 py-2">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="truncate font-medium">{item.name}</span>
                 {item.status === "error" ? (
