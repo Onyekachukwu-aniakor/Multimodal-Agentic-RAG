@@ -8,32 +8,62 @@ const ICON: Record<Theme, string> = {
     "M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
 };
 
-/** Dark / Sunset / Light, as a small segmented control. */
+function ThemeIcon({ theme }: { theme: Theme }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
+      <path d={ICON[theme]} />
+    </svg>
+  );
+}
+
+/** Dark / Sunset / Light: a dropdown on phones, where the top bar is narrow, and three buttons from `sm` up. */
 export function ThemeSwitcher({ size = "md" }: { size?: "md" | "sm" }) {
   const [theme, setTheme] = useTheme();
   const button = size === "sm" ? "h-8 w-9" : "h-9 w-10";
   return (
-    <div role="group" aria-label="Theme" className="flex gap-0.5 rounded-full border border-slate-200 bg-slate-100 p-0.5">
-      {THEMES.map((t) => {
-        const on = t === theme;
-        return (
-          <button
-            key={t}
-            type="button"
-            aria-pressed={on}
-            aria-label={`${LABEL[t]} theme`}
-            title={LABEL[t]}
-            onClick={() => setTheme(t)}
-            className={`flex ${button} items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-brand-500 ${
-              on ? "bg-surface text-brand-ink shadow-sm" : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
-              <path d={ICON[t]} />
-            </svg>
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {/* The real select lies invisibly over the pill. Its 16px text stops iPhones zooming in when it opens. */}
+      <div className="relative flex h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 has-focus-visible:outline-2 has-focus-visible:outline-brand-500 sm:hidden">
+        <ThemeIcon theme={theme} />
+        <span className="hidden min-[380px]:inline" aria-hidden>
+          {LABEL[theme]}
+        </span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+        <select
+          aria-label="Theme"
+          value={theme}
+          onChange={(e) => setTheme(e.target.value as Theme)}
+          className="absolute inset-0 w-full cursor-pointer bg-surface text-base text-slate-900 opacity-0"
+        >
+          {THEMES.map((t) => (
+            <option key={t} value={t}>
+              {LABEL[t]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div role="group" aria-label="Theme" className="hidden gap-0.5 rounded-full border border-slate-200 bg-slate-100 p-0.5 sm:flex">
+        {THEMES.map((t) => {
+          const on = t === theme;
+          return (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={on}
+              aria-label={`${LABEL[t]} theme`}
+              title={LABEL[t]}
+              onClick={() => setTheme(t)}
+              className={`flex ${button} items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                on ? "bg-surface text-brand-ink shadow-sm" : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <ThemeIcon theme={t} />
+            </button>
+          );
+        })}
+      </div>
+    </>
   );
 }

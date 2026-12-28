@@ -26,4 +26,14 @@ describe("themes", () => {
     await userEvent.click(screen.getByRole("button", { name: "Light theme" }));
     expect(document.documentElement.dataset.theme).toBe("light");
   });
+
+  it("offers the same themes in a dropdown for phones", async () => {
+    render(<ThemeSwitcher />);
+    const dropdown = screen.getByRole("combobox", { name: "Theme" });
+    expect(dropdown).toHaveValue("dark");
+    await userEvent.selectOptions(dropdown, "Sunset");
+    expect(document.documentElement.dataset.theme).toBe("sunset");
+    expect(localStorage.getItem("mrag-theme")).toBe("sunset");
+    expect(screen.getByRole("button", { name: "Sunset theme" })).toHaveAttribute("aria-pressed", "true");
+  });
 });
