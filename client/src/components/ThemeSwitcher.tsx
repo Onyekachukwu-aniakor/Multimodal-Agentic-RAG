@@ -16,20 +16,18 @@ function ThemeIcon({ theme }: { theme: Theme }) {
   );
 }
 
-/** Dark / Sunset / Light: a dropdown on phones, where the top bar is narrow, and three buttons from `sm` up. `compact` keeps the dropdown to its icon. */
-export function ThemeSwitcher({ size = "md", compact = false }: { size?: "md" | "sm"; compact?: boolean }) {
+/** Dark / Sunset / Light: a dropdown on phones, where the top bar is narrow, and three buttons from `sm` up. */
+export function ThemeSwitcher({ size = "md" }: { size?: "md" | "sm" }) {
   const [theme, setTheme] = useTheme();
   const button = size === "sm" ? "h-8 w-9" : "h-9 w-10";
   return (
     <>
       {/* The real select lies invisibly over the pill. Its 16px text stops iPhones zooming in when it opens. */}
-      <div className={`relative flex items-center rounded-full border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-700 has-focus-visible:outline-2 has-focus-visible:outline-brand-500 sm:hidden ${compact ? "h-9 gap-0.5 px-1.5" : "h-10 gap-1.5 px-2.5"}`}>
+      <div className="relative flex h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 has-focus-visible:outline-2 has-focus-visible:outline-brand-500 sm:hidden">
         <ThemeIcon theme={theme} />
-        {!compact && (
-          <span className="hidden min-[380px]:inline" aria-hidden>
-            {LABEL[theme]}
-          </span>
-        )}
+        <span className="hidden min-[380px]:inline" aria-hidden>
+          {LABEL[theme]}
+        </span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
           <path d="M6 9l6 6 6-6" />
         </svg>
