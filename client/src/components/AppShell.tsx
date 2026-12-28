@@ -6,18 +6,18 @@ import { ThemeSwitcher } from "./ThemeSwitcher";
 import { Button } from "./ui/Button";
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
-  `flex-1 rounded-lg px-3 py-2 text-center text-sm font-medium transition sm:flex-none sm:py-1.5 ${isActive ? "bg-brand-50 text-brand-ink-strong" : "text-slate-600 hover:text-slate-900"}`;
+  `rounded-full px-2 py-2 text-xs font-medium transition min-[380px]:px-2.5 sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-sm ${isActive ? "bg-brand-50 text-brand-ink-strong" : "text-slate-600 hover:text-slate-900"}`;
 
-/** The signed-in layout: top bar with navigation and the account, then the page. On phones the navigation is a second line, so everything fits. */
+/** The signed-in layout: top bar with navigation and the account, then the page. On phones everything is smaller and closer together, so it fits on one line from 320px. */
 export function AppShell() {
   const { user, logout } = useAuth();
   const qc = useQueryClient();
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-200 bg-surface/80 px-3 py-2 backdrop-blur sm:flex-nowrap sm:gap-x-6 sm:px-4">
-        <Logo to="/chat" size={30} />
-        <nav aria-label="Main" className="order-last flex basis-full gap-1 sm:order-none sm:basis-auto">
+      <header className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-surface/80 px-2 py-2 backdrop-blur sm:gap-6 sm:px-4">
+        <Logo to="/chat" size={30} compact />
+        <nav aria-label="Main" className="flex sm:gap-1">
           <NavLink to="/chat" className={navClass}>
             Chat
           </NavLink>
@@ -25,12 +25,13 @@ export function AppShell() {
             Library
           </NavLink>
         </nav>
-        <div className="ml-auto flex items-center gap-1 text-sm text-slate-600 sm:gap-3">
-          <ThemeSwitcher size="sm" />
+        <div className="ml-auto flex items-center text-sm text-slate-600 sm:gap-3">
+          <ThemeSwitcher size="sm" compact />
           <span className="hidden md:inline">{user?.email}</span>
           <Button
             variant="ghost"
             size="sm"
+            className="whitespace-nowrap max-sm:px-1.5 max-sm:py-2"
             onClick={() =>
               // Cached documents and conversations belong to this user: drop them.
               void logout().finally(() => qc.clear())
